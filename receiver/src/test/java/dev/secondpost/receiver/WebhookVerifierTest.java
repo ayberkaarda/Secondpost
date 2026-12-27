@@ -2,10 +2,15 @@ package dev.secondpost.receiver;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
 
 class WebhookVerifierTest {
@@ -34,6 +39,25 @@ class WebhookVerifierTest {
         // During a rotation, whichever comes first.
         assertThat(isGenuine("msg_1", time, "v1,AAAA " + SIGNATURE, BODY)).isTrue();
         assertThat(isGenuine("msg_1", time, SIGNATURE + " v1a,other", BODY)).isTrue();
+    }
+
+    /** Readers try their own program with it. */
+    @Test
+    void takesTheExampleOfTheDocumentation() throws IOException {
+        String guide = Files.readString(Path.of("..", "docs", "receiving.md"));
+        assertThat(guide).contains(SECRET);
+        assertThat(isGenuine(
+                        find(guide, "Webhook-Id: (.+)"),
+                        find(guide, "Webhook-Timestamp: (.+)"),
+                        find(guide, "Webhook-Signature: (.+)"),
+                        find(guide, "(?m)^(\\{.+\\})$")))
+                .isTrue();
+    }
+
+    private static String find(String text, String pattern) {
+        Matcher matcher = Pattern.compile(pattern).matcher(text);
+        assertThat(matcher.find()).as(pattern).isTrue();
+        return matcher.group(1).strip();
     }
 
     @Test
