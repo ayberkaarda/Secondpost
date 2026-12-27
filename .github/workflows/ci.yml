@@ -55,6 +55,8 @@ jobs:
         run: docker compose run --rm seed && docker compose run --rm seed | grep "already there"
       - name: Smoke test
         run: scripts/smoke.sh
+      - name: Kill each part under load and count what arrives
+        run: docker compose down -v && load/failures.sh
       - name: Logs
         if: failure()
         run: docker compose logs --no-color
