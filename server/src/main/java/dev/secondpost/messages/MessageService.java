@@ -46,6 +46,10 @@ class MessageService {
     }
 
     Answer accept(long tenant, String type, ObjectNode data, @Nullable String key) {
+        if (type.startsWith("secondpost.")) {
+            throw new ApiException(
+                    HttpStatus.UNPROCESSABLE_CONTENT, "reserved_event_type", "Only Secondpost sends such events.");
+        }
         Instant now = clock.instant().truncatedTo(ChronoUnit.MILLIS);
         ObjectNode envelope = json.createObjectNode();
         envelope.put("type", type);
@@ -103,9 +107,15 @@ class MessageService {
                 .list();
         if (!endpoints.isEmpty()) {
             jdbc.sql("""
-                            insert into delivery (tenant_id, id, message_id, endpoint_id, created_at, next_attempt_at)
-                            select :tenant, one.id, :message, one.endpoint, :now, :now
+                            insert into delivery (tenant_id, id, message_id, endpoint_id, created_at, state, next_attempt_at,
+                                                  done_at)
+                            select :tenant, one.id, :message, one.endpoint, :now,
+                                   -- Nothing is sent to a disabled endpoint, but a replay can bring it later.
+                                   case when e.disabled_at is null then 'QUEUED' else 'FAILED' end,
+                                   case when e.disabled_at is null then :now::timestamptz end,
+                                   case when e.disabled_at is not null then :now::timestamptz end
                               from unnest(:ids::text[], :endpoints::text[]) as one (id, endpoint)
+                              join endpoint e on e.tenant_id = :tenant and e.id = one.endpoint
                             """)
                     .param("tenant", tenant)
                     .param("message", message)

@@ -5,6 +5,7 @@ import dev.secondpost.web.ApiException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Set;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -15,6 +16,11 @@ class EventTypes {
 
     static final String NAME = "[a-z0-9_-]+(\\.[a-z0-9_-]+)*";
     static final int MAX = 500;
+
+    /** Names of events that Secondpost sends itself. A tenant creates one to get it. */
+    private static final String OWN = "secondpost.";
+
+    private static final Set<String> KNOWN = Set.of("secondpost.endpoint.disabled");
 
     record EventType(String name, String description, Instant createdAt) {}
 
@@ -28,6 +34,13 @@ class EventTypes {
 
     /** Creates a type or changes its description. */
     EventType put(long tenant, String name, String description) {
+        if (name.startsWith(OWN) && !KNOWN.contains(name)) {
+            throw new ApiException(
+                    HttpStatus.UNPROCESSABLE_CONTENT,
+                    "reserved_event_type",
+                    "Names that begin with %s are for events of Secondpost: %s."
+                            .formatted(OWN, String.join(", ", KNOWN)));
+        }
         return tenancy.write(tenant, () -> {
             tenancy.lock(tenant);
             List<EventType> known = all(tenant);

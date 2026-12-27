@@ -4,6 +4,8 @@ package dev.secondpost.messages;
 enum DeliveryState {
     /** Waits for its first attempt, or for one that somebody asked for. */
     QUEUED,
+    /** Its endpoint does not answer. Goes out as soon as a probe succeeds. */
+    HELD,
     /** With a carrier. */
     SENDING,
     /** Failed, and will be tried again. */
