@@ -25,7 +25,7 @@ const { endpoint, activity } = defineProps<{
 const emit = defineEmits<{ replayed: [] }>();
 
 const { maySend } = useRole();
-const { replayOne, followRange, isWaiting, news, arrived, disableAt } = useReplay(() => endpoint);
+const { replayOne, followRange, isOne, isWaiting, news, arrived, disableAt } = useReplay(() => endpoint);
 const { data: failed } = useNewest('FAILED', () => endpoint.id);
 const { data: retrying } = useNewest('RETRYING', () => endpoint.id);
 const newest = computed(() => failed.value ?? retrying.value);
@@ -110,7 +110,7 @@ function onReplayRange(replay: RangeReplay) {
                         {{
                             isWaiting
                                 ? 'Newest failure queued'
-                                : news
+                                : isOne
                                   ? 'Replay it again'
                                   : 'Replay newest failure'
                         }}

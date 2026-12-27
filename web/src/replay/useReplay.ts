@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { answer, api, type Delivery, type Endpoint } from '../api/client';
 import { fetchDeliveries, isMoving, useDelivery } from '../api/queries';
 import { clockNear, SECOND } from '../time';
@@ -89,6 +89,15 @@ export function useReplay(endpoint: () => Pick<Endpoint, 'id' | 'health'> | unde
     return { replayed, open, isMore, failed, arrived: Math.max(0, replayed - open - failed) };
   });
 
+  // What else the page says is some seconds old, and must not contradict the result.
+  const isDone = computed(() =>
+    latest.value === 'range' ? result.value?.open === 0 && !result.value.isMore : attempt.value !== null,
+  );
+  watch(
+    isDone,
+    (done) => done && client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== 'replay' }),
+  );
+
   const newsOfOne = (): News => {
     if (send.error.value) return { sign: 'failed', title: 'Not replayed.', text: send.error.value.message };
     const name = one.value ? shortId(one.value.messageId) : 'The delivery';
@@ -135,6 +144,8 @@ export function useReplay(endpoint: () => Pick<Endpoint, 'id' | 'health'> | unde
     isWaiting: computed(
       () => send.isPending.value || (one.value !== null && !attempt.value && !send.error.value),
     ),
+    /** Whether the latest replay was one of a single delivery. */
+    isOne: computed(() => latest.value === 'one'),
     news: computed(() => {
       if (latest.value === 'range' && range.value) return newsOfRange(range.value);
       return latest.value === 'one' ? newsOfOne() : null;
