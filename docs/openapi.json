@@ -456,11 +456,21 @@
             }
           },
           {
-            "name" : "range",
+            "name" : "from",
             "in" : "query",
             "required" : true,
             "schema" : {
-              "$ref" : "#/components/schemas/RangeRequest"
+              "type" : "string",
+              "format" : "date-time"
+            }
+          },
+          {
+            "name" : "to",
+            "in" : "query",
+            "required" : true,
+            "schema" : {
+              "type" : "string",
+              "format" : "date-time"
             }
           }
         ],
