@@ -14,10 +14,10 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.TreeMap;
 import java.util.concurrent.ThreadLocalRandom;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -129,13 +129,13 @@ class Outcomes {
 
     /** Safe to call twice, late, and in any order. */
     private void record(List<Outcome> outcomes) {
-        // Everybody locks deliveries in the same order, and endpoints after them.
+        // Everybody locks deliveries in the same order.
         List<Outcome> sorted = outcomes.stream()
                 .sorted(Comparator.comparing(Outcome::delivery).thenComparingInt(Outcome::claim))
                 .toList();
         List<Runnable> counted = new ArrayList<>();
+        Map<Endpoint, List<Outcome>> byEndpoint = new HashMap<>();
         transaction.executeWithoutResult(_ -> {
-            Map<Endpoint, List<Outcome>> byEndpoint = new TreeMap<>();
             for (Outcome outcome : sorted) {
                 Optional<Open> found = store.lock(outcome.delivery());
                 String headers = json.writeValueAsString(outcome.headers() == null ? Map.of() : outcome.headers());
@@ -149,9 +149,16 @@ class Outcomes {
                         .computeIfAbsent(new Endpoint(delivery.tenant(), delivery.endpoint()), _ -> new ArrayList<>())
                         .add(outcome);
             }
-            byEndpoint.forEach(this::judge);
         });
         counted.forEach(Runnable::run);
+        byEndpoint.forEach((endpoint, news) -> {
+            try {
+                transaction.executeWithoutResult(_ -> judge(endpoint, news));
+            } catch (DataAccessException | CannotCreateTransactionException e) {
+                // The outcomes are safe, and the next ones say how the endpoint is doing.
+                LOG.warn("Could not store the health of endpoint {}: {}", endpoint.id(), e.getMessage());
+            }
+        });
     }
 
     private void move(Open delivery, Outcome outcome) {
@@ -181,9 +188,6 @@ class Outcomes {
     /** Every attempt says something about the endpoint, also a replay and one that is late. */
     private void judge(Endpoint endpoint, List<Outcome> outcomes) {
         Instant now = clock.instant();
-        if (healths.isOldNews(endpoint, outcomes, now, policy)) {
-            return;
-        }
         Known known = healths.lock(endpoint);
         // A failure from before the last success says nothing any more, even if it arrives now.
         List<Outcome> inOrder = outcomes.stream()

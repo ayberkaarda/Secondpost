@@ -28,6 +28,7 @@ The first runs did not look like this. With two bad endpoints, half of the messa
 | --- | --- |
 | Requests waited in line for a Redis that did not answer | Counting has 200 ms and happens in another thread. A test has a Redis that takes connections and stays silent |
 | Each result was a transaction of its own and locked the health of its endpoint | Results are written in batches, and health only if it changes |
+| The health of an endpoint was written in the transaction of the results, so everybody waited for its row until the disk was done. On a busy computer the healthy endpoint sometimes fell ten seconds behind | It has a short transaction of its own that does not wait for the disk |
 | The query that claims deliveries combined all messages of a tenant with them, when the statistics of the planner were old. It took up to 570 ms instead of less than 15 | Rows are looked up one by one, so the planner has no choice |
 
 ## Killing everything in turn

@@ -82,6 +82,10 @@ class DeliveryStore {
 
     /** Must be called in a transaction, which holds the lock. False if another instance has it. */
     boolean takeTurn() {
+        // Does not wait for the disk, which would cost a busy endpoint most of its places. A crash can lose a claim,
+        // and then
+        // two jobs have the same number. Both outcomes are recorded all the same.
+        jdbc.sql("set local synchronous_commit = off").update();
         return jdbc.sql("select pg_try_advisory_xact_lock(:turn)")
                 .param("turn", TURN)
                 .query(Boolean.class)
