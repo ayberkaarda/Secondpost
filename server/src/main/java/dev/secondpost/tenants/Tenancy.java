@@ -4,6 +4,7 @@ import java.util.function.Supplier;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -21,6 +22,8 @@ public class Tenancy {
         this.writing = new TransactionTemplate(transactions);
         this.reading = new TransactionTemplate(transactions);
         this.reading.setReadOnly(true);
+        // An answer that takes several queries is about one moment.
+        this.reading.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
         this.jdbc = jdbc;
     }
 
@@ -29,7 +32,7 @@ public class Tenancy {
         return in(writing, tenant, work);
     }
 
-    /** Reads something of a tenant. */
+    /** Reads something of a tenant, all of it from the same moment. */
     public <T> T read(long tenant, Supplier<T> work) {
         return in(reading, tenant, work);
     }

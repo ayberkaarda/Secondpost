@@ -8,6 +8,7 @@ import dev.secondpost.Api.Response;
 import dev.secondpost.tenants.Tenancy;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -142,6 +143,21 @@ class TenantTest {
                                 .param("id", stranger)
                                 .update()))
                 .hasMessageContaining("row-level security");
+    }
+
+    /** Otherwise a delivery could have failed without an attempt, if the outcome came between two queries. */
+    @Test
+    void whatIsReadTogetherIsFromOneMoment() {
+        Client client = api.tenant();
+        client.type("order.paid");
+        String types = "select count(*) from event_type";
+        List<Long> counts = tenancy.read(idOf(client), () -> {
+            long before = jdbc.sql(types).query(Long.class).single();
+            CompletableFuture.runAsync(() -> client.type("order.shipped")).join();
+            return List.of(before, jdbc.sql(types).query(Long.class).single());
+        });
+        assertThat(counts).containsExactly(1L, 1L);
+        assertThat(client.get("/v1/event-types").body().path("items")).hasSize(2);
     }
 
     /** Neither role can do more than its work. */
