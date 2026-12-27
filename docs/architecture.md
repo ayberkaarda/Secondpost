@@ -56,7 +56,7 @@ erDiagram
     }
     delivery {
         text id PK
-        text state "QUEUED, SENDING, DELIVERED, FAILED or CANCELLED"
+        text state "QUEUED, SENDING, RETRYING, DELIVERED, FAILED or CANCELLED"
         timestamptz next_attempt_at "also the end of the lease"
         int claim "which handing over counts"
     }
@@ -86,6 +86,25 @@ sequenceDiagram
     R->>S: result
     S->>P: attempt, DELIVERED
 ```
+
+## Attempts
+
+An endpoint that does not answer with 2xx gets the message again after about 1, 3, 8, 30, 75 and 260 minutes. After seven attempts the delivery has failed, and a person can replay it, alone or with everything that failed in a range of time ([ADR-0005](adr/0005-retries-and-replays.md)).
+
+```mermaid
+stateDiagram-v2
+    [*] --> QUEUED
+    QUEUED --> SENDING: claimed
+    RETRYING --> SENDING: claimed
+    SENDING --> SENDING: the lease ended
+    SENDING --> DELIVERED: 2xx
+    SENDING --> RETRYING: failed, attempts are left
+    SENDING --> FAILED: failed for the last time
+    DELIVERED --> QUEUED: replay
+    FAILED --> QUEUED: replay
+```
+
+Whatever is not done becomes `CANCELLED` when its endpoint is deleted.
 
 ## When something fails
 
