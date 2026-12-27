@@ -8,6 +8,8 @@ import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,10 +19,14 @@ import org.springframework.amqp.core.MessageBuilder;
 import org.springframework.amqp.core.MessageDeliveryMode;
 import org.springframework.amqp.core.MessageProperties;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.dao.DataAccessException;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.CannotCreateTransactionException;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
 /** Hands deliveries that are due over to the carriers. Every instance does this; they do not get in each other's way. */
@@ -29,6 +35,7 @@ class Dispatcher {
 
     private static final Logger LOG = LoggerFactory.getLogger(Dispatcher.class);
 
+    private static final int SWEEP = 1_000;
     private static final long CONFIRM_MILLIS = 5_000;
     private static final Duration PAUSE = Duration.ofSeconds(1);
 
@@ -38,6 +45,10 @@ class Dispatcher {
     private final DispatchProperties properties;
     private final Vault vault;
     private final Clock clock;
+    private final TransactionTemplate transaction;
+    private final TaskScheduler jobs;
+    private final AtomicBoolean awake = new AtomicBoolean();
+    private final ReentrantLock running = new ReentrantLock();
 
     Dispatcher(
             DeliveryStore store,
@@ -45,7 +56,11 @@ class Dispatcher {
             JsonMapper json,
             DispatchProperties properties,
             Vault vault,
-            Clock clock) {
+            Clock clock,
+            @Qualifier(DispatchConfiguration.DISPATCH) PlatformTransactionManager transactions,
+            TaskScheduler jobs) {
+        this.transaction = new TransactionTemplate(transactions);
+        this.jobs = jobs;
         this.store = store;
         this.rabbit = rabbit;
         this.json = json;
@@ -54,21 +69,46 @@ class Dispatcher {
         this.clock = clock;
     }
 
+    /** Looks again soon, because an outcome has made room. Many of these at once are one. */
+    void wake() {
+        if (awake.compareAndSet(false, true)) {
+            var _ = jobs.schedule(this::run, clock.instant());
+        }
+    }
+
     @Scheduled(fixedDelayString = "${secondpost.dispatch.interval}")
     void run() {
+        running.lock();
         try {
+            awake.set(false);
             while (handOver() == properties.batch()) {
                 // There may be more.
             }
         } catch (DataAccessException | CannotCreateTransactionException e) {
             LOG.warn("Could not look for deliveries, will try again: {}", e.getMessage());
+        } finally {
+            running.unlock();
+        }
+    }
+
+    /** Deliveries to endpoints that were deleted or disabled end here, some at a time. */
+    @Scheduled(fixedDelayString = "${secondpost.dispatch.sweep}")
+    void sweep() {
+        try {
+            while (store.sweep(SWEEP) == SWEEP) {
+                // There may be more.
+            }
+        } catch (DataAccessException | CannotCreateTransactionException e) {
+            LOG.warn("Could not end deliveries, will try again: {}", e.getMessage());
         }
     }
 
     /** Hands over one batch and returns how many deliveries were in it, or 0 if the broker did not take them. */
     int handOver() {
-        List<Claimed> claimed = store.claim(properties.batch(), properties.lease());
-        if (claimed.isEmpty()) {
+        List<Claimed> claimed = transaction.execute(_ -> store.takeTurn()
+                ? store.claim(properties.batch(), properties.perEndpoint(), properties.perTenant(), properties.lease())
+                : List.of());
+        if (claimed == null || claimed.isEmpty()) {
             return 0;
         }
         try {

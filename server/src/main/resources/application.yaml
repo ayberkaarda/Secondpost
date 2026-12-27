@@ -17,6 +17,12 @@ spring:
       # If the connection breaks silently, no timeout of the database arrives. Must be longer than the one above.
       data-source-properties:
         socketTimeout: ${SECONDPOST_DB_SOCKET_TIMEOUT:30}
+  data:
+    redis:
+      url: ${SECONDPOST_REDIS:redis://localhost:6379}
+      # It only counts requests. Better to count wrong than to wait.
+      connect-timeout: 200ms
+      timeout: 200ms
   rabbitmq:
     addresses: ${SECONDPOST_RABBIT:amqp://guest:guest@localhost:5672}
     connection-timeout: 3s
@@ -46,14 +52,32 @@ secondpost:
   secrets:
     # 32 random bytes in Base64: openssl rand -base64 32. To change the key put a new one in front, with a comma.
     keys: ${SECONDPOST_SECRET_KEYS:}
+  health:
+    # An endpoint that does not answer gets single probes, after 1, 2, 4, 8 and then every 15 minutes.
+    break-after: 5
+    first-pause: ${SECONDPOST_FIRST_PAUSE:1m}
+    longest-pause: 15m
+    disable-after: ${SECONDPOST_DISABLE_AFTER:72h}
+  limits:
+    # Requests per second of one tenant, and how many it may save up.
+    messages:
+      per-second: ${SECONDPOST_MESSAGES_PER_SECOND:500}
+      burst: ${SECONDPOST_MESSAGES_BURST:1000}
+    other:
+      per-second: 50
+      burst: 200
   dispatch:
     username: ${SECONDPOST_DB_DISPATCH_USER:secondpost_dispatch}
     password: ${SECONDPOST_DB_DISPATCH_PASSWORD:}
     pool-size: ${SECONDPOST_DB_DISPATCH_POOL_SIZE:10}
     interval: 100ms
+    sweep: 1s
     batch: 200
     lease: 60s
     listeners: 4
+    # Requests at the same time.
+    per-endpoint: ${SECONDPOST_PER_ENDPOINT:20}
+    per-tenant: ${SECONDPOST_PER_TENANT:200}
     # Seven attempts in about six hours.
     retries:
       waits: ${SECONDPOST_RETRIES:1m,3m,8m,30m,75m,260m}
@@ -73,6 +97,10 @@ management:
     web:
       exposure:
         include: health,info,prometheus
+  health:
+    redis:
+      # The service works without it.
+      enabled: false
   endpoint:
     health:
       probes:

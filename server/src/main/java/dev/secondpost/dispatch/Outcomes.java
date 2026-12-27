@@ -1,9 +1,15 @@
 package dev.secondpost.dispatch;
 
 import dev.secondpost.dispatch.DeliveryStore.Open;
+import dev.secondpost.domain.Health;
+import dev.secondpost.domain.HealthPolicy;
 import dev.secondpost.domain.Outcome;
 import dev.secondpost.domain.RetrySchedule;
+import dev.secondpost.health.HealthProperties;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ThreadLocalRandom;
 import org.slf4j.Logger;
@@ -29,12 +35,27 @@ class Outcomes {
     private final TransactionTemplate transaction;
     private final JsonMapper json;
     private final RetrySchedule retries;
+    private final HealthStore healths;
+    private final HealthPolicy policy;
+    private final Notices notices;
+    private final Dispatcher dispatcher;
+    private final Clock clock;
 
     Outcomes(
             DeliveryStore store,
             @Qualifier(DispatchConfiguration.DISPATCH) PlatformTransactionManager transactions,
             JsonMapper json,
-            DispatchProperties properties) {
+            DispatchProperties properties,
+            HealthStore healths,
+            HealthProperties health,
+            Notices notices,
+            Dispatcher dispatcher,
+            Clock clock) {
+        this.healths = healths;
+        this.policy = health.policy();
+        this.notices = notices;
+        this.dispatcher = dispatcher;
+        this.clock = clock;
         this.store = store;
         this.retries = properties.retries();
         this.transaction = new TransactionTemplate(transactions);
@@ -60,7 +81,8 @@ class Outcomes {
     void record(Outcome outcome) {
         transaction.executeWithoutResult(_ -> {
             Optional<Open> found = store.lock(outcome.delivery());
-            if (found.isEmpty() || !store.record(found.get(), outcome)) {
+            String headers = json.writeValueAsString(outcome.headers() == null ? Map.of() : outcome.headers());
+            if (found.isEmpty() || !store.record(found.get(), outcome, headers)) {
                 return;
             }
             Open delivery = found.get();
@@ -81,6 +103,25 @@ class Outcomes {
                         time -> store.retry(outcome.delivery(), time),
                         () -> store.finish(outcome.delivery(), "FAILED"));
             }
+            judge(delivery, outcome);
         });
+        // A place is free now.
+        dispatcher.wake();
+    }
+
+    /** Every attempt says something about the endpoint, also a replay and one that is late. */
+    private void judge(Open delivery, Outcome outcome) {
+        long tenant = delivery.tenant();
+        String endpoint = delivery.endpoint();
+        if (outcome.succeeded() && healths.isKnownToBeGood(tenant, endpoint)) {
+            return;
+        }
+        Instant now = clock.instant();
+        Health health = healths.lock(tenant, endpoint).after(outcome, now, policy);
+        healths.save(tenant, endpoint, health, outcome);
+        if (health.isHopeless(now, policy) && healths.disable(tenant, endpoint)) {
+            LOG.info("Disabled endpoint {}, which has failed since {}", endpoint, health.failingSince());
+            notices.disabled(tenant, endpoint, health.failingSince());
+        }
     }
 }
