@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
@@ -19,8 +20,11 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistrar;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockMvcRequestBuilders;
 
 class RateLimitTest {
 
@@ -58,6 +62,54 @@ class RateLimitTest {
             Client other = api.tenant();
             other.type("order.paid");
             message(other).expect(202);
+        }
+    }
+
+    @Nested
+    @IntegrationTest
+    @TestPropertySource(
+            properties = {
+                "secondpost.limits.messages.per-second=1",
+                "secondpost.limits.messages.burst=3",
+                "secondpost.limits.other.per-second=1",
+                "secondpost.limits.other.burst=3"
+            })
+    class WhatCounts {
+
+        @Autowired
+        Api api;
+
+        @Autowired
+        MockMvc mvc;
+
+        @Test
+        void aBodyThatIsTooLargeCounts() {
+            Client client = api.tenant();
+            Map<String, Object> large = Map.of("type", "order.paid", "data", Map.of("a", "x".repeat(262_144)));
+            List<Integer> answers = IntStream.range(0, 12)
+                    .mapToObj(_ ->
+                            client.send(HttpMethod.POST, "/v1/messages", large).status())
+                    .toList();
+            assertThat(answers).startsWith(413, 413, 413).contains(429).containsOnly(413, 429);
+        }
+
+        /** Behind a path of its own, messages still do not use up what is meant for everything else. */
+        @Test
+        void thePathOfTheServiceDoesNotMatter() throws Exception {
+            Client client = api.tenant();
+            List<Integer> answers = new ArrayList<>();
+            for (int i = 0; i < 12; i++) {
+                answers.add(mvc.perform(MockMvcRequestBuilders.post("/secondpost/v1/messages")
+                                .contextPath("/secondpost")
+                                .header("Authorization", "Bearer " + client.secret())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{}"))
+                        .andReturn()
+                        .getResponse()
+                        .getStatus());
+            }
+            assertThat(answers).contains(429);
+            client.get("/v1/endpoints").expect(200);
         }
     }
 

@@ -12,13 +12,15 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 import tools.jackson.databind.json.JsonMapper;
 
-/** Refuses a large body before anything is made of it. Runs after the key was checked. */
+/** Refuses a large body before anything is made of it. Runs after the key was checked and the request was counted. */
 @Component
+@Order(1)
 class BodyLimit extends OncePerRequestFilter {
 
     static final int MAX_BYTES = 256 * 1024;
