@@ -5,6 +5,7 @@ import dev.secondpost.domain.HealthPolicy;
 import dev.secondpost.domain.Outcome;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -34,8 +35,13 @@ class HealthStore {
         }
     }
 
+    /** @param lastSuccess when the last request that succeeded began, or null */
+    record Known(Health health, @Nullable Instant lastSuccess) {}
+
+    record Disabled(Endpoint endpoint, Instant failingSince) {}
+
     private static final String SELECT = """
-            select failing_since, silent, open_since, probe_at, probes from endpoint_health
+            select last_success_at, failing_since, silent, open_since, probe_at, probes from endpoint_health
              where tenant_id = :tenant and endpoint_id = :endpoint
             """;
 
@@ -45,7 +51,15 @@ class HealthStore {
      * for each other.
      */
     boolean isOldNews(Endpoint endpoint, List<Outcome> outcomes, Instant now, HealthPolicy policy) {
-        Optional<Health> recent = jdbc.sql(SELECT + " and last_attempt_at > now() - interval '1 second'")
+        // First without a lock, so that those who must write do not wait for each other with one. Then with a lock: if
+        // somebody is writing a failure right now, a success after it is news.
+        return isOldNews(endpoint, outcomes, now, policy, "")
+                && isOldNews(endpoint, outcomes, now, policy, " for share skip locked");
+    }
+
+    private boolean isOldNews(
+            Endpoint endpoint, List<Outcome> outcomes, Instant now, HealthPolicy policy, String lock) {
+        Optional<Health> recent = jdbc.sql(SELECT + " and last_attempt_at > now() - interval '1 second'" + lock)
                 .param("tenant", endpoint.tenant())
                 .param("endpoint", endpoint.id())
                 .query((rs, _) -> health(rs))
@@ -59,7 +73,7 @@ class HealthStore {
     }
 
     /** Locks the row until the transaction ends. */
-    Health lock(Endpoint endpoint) {
+    Known lock(Endpoint endpoint) {
         jdbc.sql("""
                         insert into endpoint_health (tenant_id, endpoint_id) values (:tenant, :endpoint)
                         on conflict do nothing
@@ -70,7 +84,7 @@ class HealthStore {
         return jdbc.sql(SELECT + " for update")
                 .param("tenant", endpoint.tenant())
                 .param("endpoint", endpoint.id())
-                .query((rs, _) -> health(rs))
+                .query((rs, _) -> new Known(health(rs), instant(rs, "last_success_at")))
                 .single();
     }
 
@@ -115,18 +129,21 @@ class HealthStore {
                 .update();
     }
 
-    /** False if somebody else has done it, or is changing the endpoint now. Then the next failure tries again. */
-    boolean disable(Endpoint endpoint) {
+    /** Those that failed again after they had failed for that long. */
+    List<Disabled> disable(Duration after) {
         return jdbc.sql("""
-                        update endpoint set disabled_at = now() where id in (
-                            select id from endpoint
-                             where tenant_id = :tenant and id = :endpoint and disabled_at is null and deleted_at is null
-                               for no key update skip locked)
+                        update endpoint e set disabled_at = now() from endpoint_health h
+                         where h.tenant_id = e.tenant_id and h.endpoint_id = e.id
+                           and e.disabled_at is null and e.deleted_at is null
+                           and h.failing_since <= now() - :after * interval '1 ms'
+                           and h.last_attempt_at >= h.failing_since + :after * interval '1 ms'
+                        returning e.tenant_id, e.id, h.failing_since
                         """)
-                        .param("tenant", endpoint.tenant())
-                        .param("endpoint", endpoint.id())
-                        .update()
-                == 1;
+                .param("after", after.toMillis())
+                .query((rs, _) -> new Disabled(
+                        new Endpoint(rs.getLong("tenant_id"), rs.getString("id")),
+                        rs.getObject("failing_since", OffsetDateTime.class).toInstant()))
+                .list();
     }
 
     private static @Nullable OffsetDateTime at(@Nullable Instant instant) {

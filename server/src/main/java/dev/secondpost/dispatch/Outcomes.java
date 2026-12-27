@@ -1,7 +1,9 @@
 package dev.secondpost.dispatch;
 
 import dev.secondpost.dispatch.DeliveryStore.Open;
+import dev.secondpost.dispatch.HealthStore.Disabled;
 import dev.secondpost.dispatch.HealthStore.Endpoint;
+import dev.secondpost.dispatch.HealthStore.Known;
 import dev.secondpost.domain.Health;
 import dev.secondpost.domain.HealthPolicy;
 import dev.secondpost.domain.Outcome;
@@ -22,9 +24,12 @@ import org.slf4j.LoggerFactory;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.NonTransientDataAccessException;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.core.JacksonException;
@@ -86,7 +91,15 @@ class Outcomes {
         List<Outcome> outcomes = new ArrayList<>();
         for (Message message : messages) {
             try {
-                outcomes.add(json.readValue(message.getBody(), Outcome.class));
+                Outcome outcome = json.readValue(message.getBody(), Outcome.class);
+                if (outcome == null
+                        || outcome.delivery() == null
+                        || outcome.sentAt() == null
+                        || outcome.excerpt() == null) {
+                    LOG.error("Dropped an outcome that is not complete; the delivery is sent again later");
+                } else {
+                    outcomes.add(outcome);
+                }
             } catch (JacksonException e) {
                 LOG.error("Dropped an outcome that cannot be read; the delivery is sent again later", e);
             }
@@ -144,18 +157,24 @@ class Outcomes {
     private void move(Open delivery, Outcome outcome) {
         boolean replay = delivery.isReplay(outcome.claim());
         store.count(outcome.delivery(), replay);
+        if (delivery.isOpen() && delivery.isBeforeReplay(outcome.claim())) {
+            // Somebody has asked for another one since, and gets it.
+            return;
+        }
+        Optional<Duration> wait = replay
+                ? Optional.empty()
+                : retries.after(
+                        delivery.tries() + 1, ThreadLocalRandom.current().nextDouble());
         if (outcome.succeeded()) {
             // Also if it is late: the endpoint has the message, so nobody has to send it again.
             if (!delivery.state().equals("DELIVERED")) {
                 store.finish(outcome.delivery(), "DELIVERED");
             }
+        } else if (delivery.isOpen() && wait.isEmpty()) {
+            // Also if it is late. Otherwise one whose outcomes are always late would be sent forever.
+            store.finish(outcome.delivery(), "FAILED");
         } else if (delivery.state().equals("SENDING") && delivery.claim() == outcome.claim()) {
-            Optional<Duration> wait = replay
-                    ? Optional.empty()
-                    : retries.after(
-                            delivery.tries() + 1, ThreadLocalRandom.current().nextDouble());
-            wait.ifPresentOrElse(
-                    time -> store.retry(outcome.delivery(), time), () -> store.finish(outcome.delivery(), "FAILED"));
+            wait.ifPresent(time -> store.retry(outcome.delivery(), time));
         }
     }
 
@@ -165,17 +184,41 @@ class Outcomes {
         if (healths.isOldNews(endpoint, outcomes, now, policy)) {
             return;
         }
+        Known known = healths.lock(endpoint);
+        // A failure from before the last success says nothing any more, even if it arrives now.
         List<Outcome> inOrder = outcomes.stream()
-                .sorted(Comparator.comparing(outcome -> outcome.sentAt().plusMillis(outcome.millis())))
+                .filter(outcome -> outcome.succeeded()
+                        || known.lastSuccess() == null
+                        || end(outcome).isAfter(known.lastSuccess()))
+                .sorted(Comparator.comparing(Outcomes::end))
                 .toList();
-        Health health = healths.lock(endpoint);
+        if (inOrder.isEmpty()) {
+            return;
+        }
+        Health health = known.health();
         for (Outcome outcome : inOrder) {
             health = health.after(outcome, now, policy);
         }
         healths.save(endpoint, health, inOrder);
-        if (health.isHopeless(now, policy) && healths.disable(endpoint)) {
-            LOG.info("Disabled endpoint {}, which has failed since {}", endpoint.id(), health.failingSince());
-            notices.disabled(endpoint.tenant(), endpoint.id(), health.failingSince());
+    }
+
+    private static Instant end(Outcome outcome) {
+        return outcome.sentAt().plusMillis(outcome.millis());
+    }
+
+    /** Not where the outcomes are recorded: a change of the endpoint may be going on, and this can wait for it. */
+    @Scheduled(fixedDelayString = "${secondpost.dispatch.sweep}")
+    void disable() {
+        try {
+            transaction.executeWithoutResult(_ -> {
+                for (Disabled one : healths.disable(policy.disableAfter())) {
+                    Endpoint endpoint = one.endpoint();
+                    LOG.info("Disabled endpoint {}, which has failed since {}", endpoint.id(), one.failingSince());
+                    notices.disabled(endpoint.tenant(), endpoint.id(), one.failingSince());
+                }
+            });
+        } catch (DataAccessException | CannotCreateTransactionException e) {
+            LOG.warn("Could not disable endpoints, will try again: {}", e.getMessage());
         }
     }
 }

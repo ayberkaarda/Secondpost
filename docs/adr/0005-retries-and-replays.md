@@ -12,8 +12,11 @@ Endpoints fail for seconds during a deployment and for hours over a weekend. Try
 - **Every wait is up to 10 % shorter or longer.** Messages that failed together would otherwise hit the endpoint together again.
 - **Every answer but 2xx is a failure and is tried again,** also 4xx. A receiver with a wrong route answers 404 until somebody repairs it.
 - **A replay is one attempt.** Whoever asks for it is there and looks at the result. A second schedule would run for hours after a click.
-- **One delivery can be replayed, or all that failed for an endpoint in a range of time.** A range takes at most 10,000 at once and says how many are left.
+- **One delivery can be replayed, or all that failed for an endpoint in a range of time.** A range takes at most 10,000 at once and says how many are left. It begins with those that ended first, so asking again goes on with the others, even if the first ones have failed again.
 - **A replay keeps the message ID and the body.** A receiver that has the message can skip it.
+
+- **An outcome of an earlier request does not answer a replay.** It is recorded, and the replay is still sent. In all other cases a late success counts, also after the last failure or after the endpoint was deleted: the receiver has the message, and the log says so.
+- **Late failures count as attempts.** Otherwise a delivery whose results are always late would be sent forever.
 
 ## Alternatives
 

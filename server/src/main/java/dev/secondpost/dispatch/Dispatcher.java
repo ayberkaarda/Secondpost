@@ -159,7 +159,7 @@ class Dispatcher {
                         "Webhook-Timestamp", Long.toString(timestamp),
                         "Webhook-Signature", signatures),
                 delivery.body(),
-                delivery.until().toInstant());
+                delivery.until().toInstant().minus(properties.request()));
         MessageBuilderSupport<Message> message = MessageBuilder.withBody(json.writeValueAsBytes(job))
                 .setContentType(MessageProperties.CONTENT_TYPE_JSON)
                 .setDeliveryMode(MessageDeliveryMode.PERSISTENT);

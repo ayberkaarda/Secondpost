@@ -9,9 +9,10 @@ A delivery is tried for hours. It can be replayed, held back or cancelled at any
 ## Decision
 
 - **A delivery is a row with the time of its next attempt.** The server claims rows that are due with `for update skip locked`, so any number of servers can do that together.
-- **A claim is a lease.** It sets the next attempt to a moment at which the job must long be done. Whatever gets lost afterwards, the row becomes due again.
+- **A claim is a lease.** It sets the next attempt to a moment at which the job must long be done. Whatever gets lost afterwards, the row becomes due again. No carrier begins a request that could still run when the lease ends.
 - **RabbitMQ carries jobs that are due now, and results.** Both can be lost without losing a delivery.
-- **Each claim has a number.** Results name it, so an old one cannot end a newer claim, and one that arrives twice is recorded once.
+- **Each claim has a number.** Results name it, so an old one cannot end a newer claim, and one that arrives twice is recorded once. The broker can also bring a job twice. Then there are two requests for one claim, which differ in the time when they began, and both are recorded.
+- **A claim is on the disk before its job leaves.** Otherwise a crash could give the same number to two jobs.
 
 ## Alternatives
 
@@ -21,5 +22,6 @@ A delivery is tried for hours. It can be replayed, held back or cancelled at any
 
 ## Consequences
 
+- If the connection to RabbitMQ breaks while jobs are handed over, nobody knows which of them arrived. All are handed over again after a second, so for a moment an endpoint can get more requests than it has places. Waiting for the end of the lease would keep the limit and make every message of that moment a minute late.
 - PostgreSQL limits how much can be sent. The load test report says where that is.
 - There is one more thing to operate, but nothing in it needs a backup.

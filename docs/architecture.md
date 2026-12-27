@@ -138,7 +138,7 @@ No endpoint has more than 20 requests at the same time and no tenant more than 2
 | The server dies between claim and job | The lease ends and the delivery is claimed again |
 | RabbitMQ is away or loses its data | Events are still accepted. Leases end, and everything is handed over again |
 | A carrier dies | RabbitMQ gives its unconfirmed jobs to another one. The endpoint may see them twice |
-| A result arrives twice or late | Each claim has a number and is recorded once. A late success still counts |
+| A result arrives twice or late | Each request is recorded once. A late success still counts, but it does not answer a replay that was asked for since |
 | Redis is away | Requests are not limited for that time ([ADR-0009](adr/0009-rate-limits-that-fail-open.md)) |
 | PostgreSQL is away | Nothing is accepted. The API says so with 503 |
 

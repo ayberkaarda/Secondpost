@@ -45,7 +45,7 @@ class Replays {
             int queued = jdbc.sql("""
                             update delivery d
                                set state = 'QUEUED', next_attempt_at = now(), done_at = null,
-                                   replay_after = coalesce(replay_after, claim)
+                                   replay_after = coalesce(replay_after, claim), open_after = claim
                               from endpoint e
                              where d.tenant_id = :tenant and d.id = :id and d.state in ('DELIVERED', 'FAILED')
                                and e.tenant_id = d.tenant_id and e.id = d.endpoint_id and e.deleted_at is null
@@ -68,20 +68,30 @@ class Replays {
         });
     }
 
-    /** Sends everything again that failed for one endpoint and was created in a range of time, oldest first. */
+    /**
+     * Sends everything again that failed for one endpoint and was created in a range of time. First what has waited
+     * longest: if it fails again, the next call goes on with the others.
+     */
     RangeReplay range(long tenant, String endpoint, Instant from, Instant to) {
         return tenancy.write(tenant, () -> {
             requireEndpoint(tenant, endpoint);
             if (isDisabled(tenant, endpoint)) {
                 throw disabled();
             }
+            // Locked in the same order as by those who record outcomes.
             int replayed = jdbc.sql("""
+                            with chosen as materialized (
+                                select id from delivery
+                            """ + FAILED + """
+                                 order by done_at, id limit :most)
                             update delivery
                                set state = 'QUEUED', next_attempt_at = now(), done_at = null,
-                                   replay_after = coalesce(replay_after, claim)
-                             where tenant_id = :tenant and state = 'FAILED' and id in (
-                                   select id from delivery
-                            """ + FAILED + " order by id limit :most for update)")
+                                   replay_after = coalesce(replay_after, claim), open_after = claim
+                             where tenant_id = :tenant and state = 'FAILED' and id = any (array(
+                                   select d.id from delivery d
+                                    where d.id = any (array(select chosen.id from chosen)) and d.state = 'FAILED'
+                                    order by d.id collate "C" for update))
+                            """)
                     .param("tenant", tenant)
                     .param("endpoint", endpoint)
                     .param("from", from.atOffset(ZoneOffset.UTC))

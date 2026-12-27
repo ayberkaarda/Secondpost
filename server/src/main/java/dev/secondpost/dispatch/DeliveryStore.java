@@ -40,7 +40,17 @@ class DeliveryStore {
             int attempts,
             int tries,
             @Nullable Integer replayAfter,
+            int openAfter,
             Instant createdAt) {
+
+        boolean isOpen() {
+            return state.equals("QUEUED") || state.equals("SENDING") || state.equals("RETRYING");
+        }
+
+        /** Whether the claim is older than the last wish for a replay. */
+        boolean isBeforeReplay(int claim) {
+            return claim <= openAfter;
+        }
 
         boolean isReplay(int claim) {
             return replayAfter != null && claim > replayAfter;
@@ -72,8 +82,6 @@ class DeliveryStore {
 
     /** Must be called in a transaction, which holds the lock. False if another instance has it. */
     boolean takeTurn() {
-        // Does not wait for the disk. If a crash loses a claim, the delivery is handed over again, which is allowed.
-        jdbc.sql("set local synchronous_commit = off").update();
         return jdbc.sql("select pg_try_advisory_xact_lock(:turn)")
                 .param("turn", TURN)
                 .query(Boolean.class)
@@ -103,19 +111,24 @@ class DeliveryStore {
                                     where s.endpoint_id = e.id and s.state = 'SENDING' and s.next_attempt_at > now()) busy),
                         ready as (
                             select place.tenant_id, d.id, d.next_attempt_at,
-                                   row_number() over (partition by place.id order by d.next_attempt_at, d.id) as turn
+                                   row_number() over (partition by place.id order by d.next_attempt_at, d.id)
+                                       + place.busy as turn
                               from place cross join lateral (
                                    select d.id, d.next_attempt_at from delivery d
                                     where d.endpoint_id = place.id and d.next_attempt_at <= now()
                                     order by d.next_attempt_at limit greatest(place.free, 0)) d),
                         fair as (
-                            select id, next_attempt_at, tenant_id,
-                                   row_number() over (partition by tenant_id order by turn, next_attempt_at, id) as turn
-                              from ready),
+                            select ready.id, ready.next_attempt_at,
+                                   -- Whoever has the fewest requests under way comes first.
+                                   tenant.busy + row_number() over (
+                                       partition by ready.tenant_id
+                                       order by ready.turn, ready.next_attempt_at, ready.id) as turn
+                              from ready join (
+                                   select tenant_id, sum(busy) as busy from place group by tenant_id) tenant
+                                on tenant.tenant_id = ready.tenant_id),
                         chosen as (
                             select fair.id from fair
                              where fair.turn <= :perTenant
-                                   - (select sum(place.busy) from place where place.tenant_id = fair.tenant_id)
                              order by fair.turn, fair.next_attempt_at limit :most),
                         due as (
                             select one.tenant_id, one.id from chosen cross join lateral (
@@ -203,7 +216,7 @@ class DeliveryStore {
     /** Locks a delivery until the transaction ends. */
     Optional<Open> lock(String id) {
         return jdbc.sql(
-                        "select tenant_id, endpoint_id, state, claim, attempts, tries, replay_after, created_at from delivery where id = :id for update")
+                        "select tenant_id, endpoint_id, state, claim, attempts, tries, replay_after, open_after, created_at from delivery where id = :id for update")
                 .param("id", id)
                 .query((rs, _) -> new Open(
                         rs.getLong("tenant_id"),
@@ -213,6 +226,7 @@ class DeliveryStore {
                         rs.getInt("attempts"),
                         rs.getInt("tries"),
                         rs.getObject("replay_after", Integer.class),
+                        rs.getInt("open_after"),
                         rs.getObject("created_at", OffsetDateTime.class).toInstant()))
                 .optional();
     }
@@ -224,7 +238,7 @@ class DeliveryStore {
                                              excerpt, bytes, replay, headers)
                         values (:tenant, :id, :number, :claim, :sentAt, :millis, nullif(:status, 0), :failure, :excerpt,
                                 :bytes, :replay, :headers::jsonb)
-                        on conflict (tenant_id, delivery_id, claim) do nothing
+                        on conflict (tenant_id, delivery_id, claim, sent_at) do nothing
                         """)
                         .param("tenant", delivery.tenant())
                         .param("id", outcome.delivery())
