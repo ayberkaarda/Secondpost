@@ -140,12 +140,15 @@ function onReplayRange(replay: RangeReplay) {
 
 .columns {
     margin-top: 24px;
-    align-items: end;
 }
 
 .reason,
 .day {
     min-width: 0;
+}
+
+.day {
+    align-self: end;
 }
 
 .newest {

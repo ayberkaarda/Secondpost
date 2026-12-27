@@ -26,7 +26,7 @@ function asOf(at: number) {
         <div v-if="key" class="when">
             <span v-if="isPhone" class="tenant">{{ me?.tenant }}</span>
             <span role="status">
-                <span v-if="trouble" class="trouble">{{ trouble }} </span>
+                <span v-if="trouble" class="trouble">{{ trouble }}</span>{{ ' ' }}
                 <template v-if="answeredAt"
                     >{{ trouble && !isPhone ? 'Last answer: ' : '' }}{{ asOf(answeredAt) }}</template
                 >

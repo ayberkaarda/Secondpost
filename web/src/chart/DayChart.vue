@@ -227,7 +227,7 @@ function onKey(event: KeyboardEvent) {
 
 .plot {
     display: grid;
-    grid-template-columns: repeat(24, minmax(0, 1fr));
+    grid-template: 100% / repeat(24, minmax(0, 1fr));
     border-bottom: 1px solid var(--slate);
     box-sizing: content-box;
     touch-action: pan-y;
