@@ -1,5 +1,6 @@
 package dev.secondpost.carrier;
 
+import dev.secondpost.domain.EndpointUrl;
 import dev.secondpost.domain.PublicAddress;
 import jakarta.annotation.PreDestroy;
 import java.io.IOException;
@@ -11,11 +12,13 @@ import java.net.SocketAddress;
 import java.net.UnknownHostException;
 import java.time.Duration;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.apache.hc.client5.http.DnsResolver;
@@ -37,6 +40,10 @@ class Gate {
         ForbiddenAddressException(InetAddress address) {
             super(address.getHostAddress() + " is not on the internet");
         }
+
+        ForbiddenAddressException(int port) {
+            super("Nobody may use port " + port);
+        }
     }
 
     /** Nobody said in time which address the name has. */
@@ -49,11 +56,21 @@ class Gate {
         }
     }
 
+    /** Lookups at the same time. Each one keeps a thread of the system, and an attacker can make them slow. */
+    static final int LOOKUPS = 128;
+
     private final Set<String> internalHosts;
     private final Duration patience;
     /** Threads of the system: a lookup blocks its thread in native code, where nothing can interrupt it. */
-    private final ExecutorService lookups = Executors.newCachedThreadPool(
+    private final ThreadPoolExecutor lookups = new ThreadPoolExecutor(
+            LOOKUPS,
+            LOOKUPS,
+            1,
+            TimeUnit.MINUTES,
+            new LinkedBlockingQueue<>(),
             Thread.ofPlatform().daemon().name("lookup-", 0).factory());
+    /** One for each name, however many ask. So the queue is never longer than the list of names. */
+    private final Map<String, CompletableFuture<InetAddress[]>> underWay = new ConcurrentHashMap<>();
 
     private final DnsResolver names;
     /** The host of the job that this thread works on. */
@@ -69,6 +86,7 @@ class Gate {
         this.patience = patience;
         this.internalHosts = Set.copyOf(internalHosts);
         this.names = names;
+        lookups.allowCoreThreadTimeOut(true);
     }
 
     void begin(String name) {
@@ -107,7 +125,11 @@ class Gate {
 
     /** The system may take much longer than a whole request, and whoever owns the name decides about that. */
     private InetAddress[] lookUp(String name) throws UnknownHostException {
-        Future<InetAddress[]> lookup = lookups.submit(() -> names.resolve(name));
+        CompletableFuture<InetAddress[]> lookup = underWay.computeIfAbsent(name, _ -> {
+            CompletableFuture<InetAddress[]> answer = new CompletableFuture<>();
+            lookups.execute(() -> ask(name, answer));
+            return answer;
+        });
         try {
             return lookup.get(patience.toMillis(), TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
@@ -120,6 +142,18 @@ class Gate {
                 throw unknown;
             }
             throw new IllegalStateException(e.getCause());
+        }
+    }
+
+    private void ask(String name, CompletableFuture<InetAddress[]> answer) {
+        try {
+            InetAddress[] addresses = names.resolve(name);
+            // First, so that nobody who asks from now on gets this answer.
+            underWay.remove(name);
+            answer.complete(addresses);
+        } catch (UnknownHostException | RuntimeException e) {
+            underWay.remove(name);
+            answer.completeExceptionally(e);
         }
     }
 
@@ -138,6 +172,9 @@ class Gate {
                     throw new UnknownHostException(String.valueOf(endpoint));
                 }
                 check(target.getAddress());
+                if (!EndpointUrl.isAllowedPort(target.getPort())) {
+                    throw new ForbiddenAddressException(target.getPort());
+                }
                 super.connect(endpoint, timeout);
             }
         };
