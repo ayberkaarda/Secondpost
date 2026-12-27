@@ -31,8 +31,8 @@ public record Health(Instant failingSince, int silent, Instant openSince, Instan
                     ? new Health(since, silent + 1, null, null, 0)
                     : new Health(since, silent + 1, now, now.plus(policy.pause(0)), 0);
         }
-        if (now.isBefore(probeAt)) {
-            // Not the probe, but a request from before the break.
+        if (now.isBefore(probeAt) || outcome.sentAt().isBefore(openSince)) {
+            // Not the probe, but a request from before the break. Its outcome may have waited for long.
             return this;
         }
         return new Health(since, silent + 1, openSince, now.plus(policy.pause(probes + 1)), probes + 1);
