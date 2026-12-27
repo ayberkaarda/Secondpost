@@ -48,6 +48,8 @@ management:
       tasks.scheduled: false
       # Traces of their own that say nothing but that there are filters.
       spring.security: false
+      # Only health checks and Prometheus come here.
+      http.server.requests: false
   tracing:
     sampling:
       probability: ${SECONDPOST_TRACE_SAMPLING:1.0}
