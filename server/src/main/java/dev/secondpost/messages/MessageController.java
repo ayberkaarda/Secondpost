@@ -35,9 +35,9 @@ class MessageController {
             @NotNull @Size(max = 100) String type, @NotNull ObjectNode data) {}
 
     private final MessageService service;
-    private final MessageLog log;
+    private final DeliveryLog log;
 
-    MessageController(MessageService service, MessageLog log) {
+    MessageController(MessageService service, DeliveryLog log) {
         this.service = service;
         this.log = log;
     }
@@ -64,7 +64,7 @@ class MessageController {
 
     /** A message with all its deliveries and their attempts. */
     @GetMapping("/{id}")
-    MessageLog.Message get(@AuthenticationPrincipal Caller caller, @PathVariable String id) {
+    DeliveryLog.Message get(@AuthenticationPrincipal Caller caller, @PathVariable String id) {
         return log.message(caller.tenant(), id);
     }
 }
