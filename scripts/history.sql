@@ -1,7 +1,7 @@
 -- Gives the demo tenant three days that never were, so that the console has something to show: a warehouse that answers
 -- 500 since almost three days, a CRM that stopped answering less than an hour ago, and a ledger without any trouble.
 -- From then on everything that happens is real. Runs after seed.sh, only touches the demo tenant, and does nothing if
--- there is something old already.
+-- there is something old already. It is one transaction, so an interrupted run leaves nothing behind.
 begin;
 
 -- As in domain.Ids: the time and then chance.
@@ -51,7 +51,8 @@ declare
     first_failure timestamptz;
 begin
     if warehouse is null or crm is null or ledger is null then
-        raise exception 'The demo tenant has no endpoints yet. Run seed.sh first.';
+        raise notice 'Without the endpoints of seed.sh there is no history.';
+        return;
     end if;
     if exists (select from message where tenant_id = demo and accepted_at < now() - interval '1 day') then
         raise notice 'The history is already there.';
