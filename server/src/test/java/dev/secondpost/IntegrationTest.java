@@ -11,7 +11,15 @@ import org.springframework.context.annotation.Import;
 /** Runs against the real application and a real PostgreSQL, connected as the restricted runtime role. */
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)
-@SpringBootTest
+@SpringBootTest(
+        properties = {
+            "spring.data.redis.url=${test.redis}",
+            "secondpost.dispatch.retries.waits=150ms,150ms",
+            "secondpost.limits.messages.per-second=100000",
+            "secondpost.limits.messages.burst=100000",
+            "secondpost.limits.other.per-second=100000",
+            "secondpost.limits.other.burst=100000"
+        })
 @AutoConfigureMockMvc
 @Import({Infrastructure.class, Api.class, FakeCarrier.class})
 public @interface IntegrationTest {}

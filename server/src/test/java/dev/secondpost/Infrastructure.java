@@ -16,6 +16,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.test.context.DynamicPropertyRegistrar;
 import org.testcontainers.DockerClientFactory;
+import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.rabbitmq.RabbitMQContainer;
 import org.testcontainers.utility.DockerImageName;
@@ -91,6 +92,23 @@ public class Infrastructure {
         private Broker() {}
     }
 
+    /** Started by the first test that needs it. */
+    static final class Redis {
+        @SuppressWarnings("resource") // Stopped by Testcontainers when the JVM exits.
+        static final GenericContainer<?> CONTAINER =
+                new GenericContainer<>("redis:8.12.2-alpine").withExposedPorts(6379);
+
+        static {
+            CONTAINER.start();
+        }
+
+        private Redis() {}
+
+        static String url() {
+            return "redis://%s:%d".formatted(CONTAINER.getHost(), CONTAINER.getMappedPort(6379));
+        }
+    }
+
     /** For what the service itself may not do. */
     public static JdbcClient admin() {
         return JdbcClient.create(new DriverManagerDataSource(POSTGRES.getJdbcUrl(), "postgres", "superuser"));
@@ -109,9 +127,10 @@ public class Infrastructure {
             registry.add("spring.datasource.password", () -> "app");
             registry.add("secondpost.dispatch.password", () -> "dispatch");
             registry.add("secondpost.dispatch.interval", () -> "50ms");
-            registry.add("secondpost.dispatch.retries.waits", () -> "150ms,150ms");
+            registry.add("secondpost.dispatch.sweep", () -> "100ms");
             registry.add("secondpost.secrets.keys", () -> "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=");
             registry.add("secondpost.endpoints.allow-http", () -> "true");
+            registry.add("test.redis", Redis::url);
             registry.add("spring.rabbitmq.addresses", Broker.CONTAINER::getAmqpUrl);
         };
     }

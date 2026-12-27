@@ -6,8 +6,6 @@ import static org.awaitility.Awaitility.await;
 import dev.secondpost.Api.Client;
 import dev.secondpost.Api.Response;
 import dev.secondpost.domain.Job;
-import dev.secondpost.domain.Outcome;
-import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -84,10 +82,7 @@ class MessageTest {
         assertThat(attempt.path("failure").isNull()).isTrue();
         assertThat(attempt.path("excerpt").asString()).isEqualTo("answer 500");
 
-        carrier.answer(
-                url,
-                job -> new Outcome(
-                        job.delivery(), job.claim(), Instant.now(), 15_000, 0, Outcome.Failure.TIMEOUT, "", 0));
+        carrier.answer(url, FakeCarrier::silence);
         String silent = client.message("order.paid");
         awaitState(client, silent, "FAILED");
         JsonNode none = client.attempts(silent).get(0);
