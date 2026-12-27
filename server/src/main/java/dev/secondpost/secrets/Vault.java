@@ -14,6 +14,8 @@ import java.util.Map;
 import javax.crypto.Cipher;
 import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 /**
@@ -22,6 +24,10 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class Vault {
+
+    private static final Logger LOG = LoggerFactory.getLogger(Vault.class);
+    /** The one in docker-compose.yml. */
+    static final String DEMO_KEY = "ZGVtby1zZWNyZXQta2V5LWNoYW5nZS1tZS0wMTIzNDU=";
 
     private static final String ALGORITHM = "AES/GCM/NoPadding";
     private static final int KEY_LENGTH = 32;
@@ -50,6 +56,10 @@ public class Vault {
                 throw new IllegalStateException("A key of SECONDPOST_SECRET_KEYS does not have 32 bytes");
             }
             keys.put(name(key), new SecretKeySpec(key, "AES"));
+        }
+        if (given.stream().map(String::strip).anyMatch(DEMO_KEY::equals)) {
+            LOG.warn("The signing secrets are sealed with the key of the demo, which everybody can read in"
+                    + " docker-compose.yml. Set SECONDPOST_SECRET_KEYS to a key of your own.");
         }
         newest = keys.keySet().iterator().next();
     }

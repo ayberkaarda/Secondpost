@@ -44,11 +44,15 @@ public record EndpointUrl(URI uri) {
             throw new IllegalArgumentException("must not have a part after #");
         }
         int port = uri.getPort();
-        // Below 1024 are mail servers and the like, which could take a request for something else.
-        if (port != -1 && port != 80 && port != 443 && (port < 1024 || port > 65_535)) {
+        if (port != -1 && !isAllowedPort(port)) {
             throw new IllegalArgumentException("must have the port 80, 443 or one from 1024 to 65535");
         }
         return new EndpointUrl(uri);
+    }
+
+    /** Below 1024 are mail servers and the like, which could take a request for something else. */
+    public static boolean isAllowedPort(int port) {
+        return port == 80 || port == 443 || (port >= 1024 && port <= 65_535);
     }
 
     public boolean isEncrypted() {

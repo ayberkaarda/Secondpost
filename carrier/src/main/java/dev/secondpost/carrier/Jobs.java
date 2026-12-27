@@ -81,9 +81,7 @@ class Jobs {
             LOG.error("Dropped a job that is not complete; its lease will end");
             return CompletableFuture.completedFuture(null);
         }
-        if (Instant.now().isAfter(job.until())) {
-            // It waited too long in the queue, and somebody else may have it already.
-            LOG.warn("Dropped a job of delivery {} whose time is over", job.delivery());
+        if (isOver(job)) {
             return CompletableFuture.completedFuture(null);
         }
         // The work goes on in another thread, which does not know the trace.
@@ -93,6 +91,11 @@ class Jobs {
         underWay.incrementAndGet();
         CompletableFuture<Void> done = new CompletableFuture<>();
         threads.execute(() -> {
+            // Again, because this process may have stood still since.
+            if (isOver(job)) {
+                done.complete(null);
+                return;
+            }
             try {
                 request.observe(() -> {
                     Outcome outcome = courier.bring(job);
@@ -104,6 +107,15 @@ class Jobs {
             }
         });
         return done.whenComplete((_, _) -> underWay.decrementAndGet());
+    }
+
+    /** It waited too long, and somebody else may have it already. */
+    private static boolean isOver(Job job) {
+        boolean over = Instant.now().isAfter(job.until());
+        if (over) {
+            LOG.warn("Dropped a job of delivery {} whose time is over", job.delivery());
+        }
+        return over;
     }
 
     private static String answer(Outcome outcome) {

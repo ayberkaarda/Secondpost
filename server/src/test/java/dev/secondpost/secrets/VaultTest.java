@@ -4,9 +4,15 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
 import dev.secondpost.domain.SigningSecret;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 class VaultTest {
 
@@ -37,6 +43,16 @@ class VaultTest {
         byte[] changed = Arrays.copyOf(sealed, sealed.length);
         changed[changed.length - 1] ^= 1;
         assertThatIllegalStateException().isThrownBy(() -> vault(OLD).open(changed, "sec_1"));
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void warnsOfTheKeyThatEverybodyKnows(CapturedOutput output) throws IOException {
+        vault(OLD);
+        assertThat(output).doesNotContain("the key of the demo");
+        vault(NEW, Vault.DEMO_KEY);
+        assertThat(output).contains("the key of the demo");
+        assertThat(Files.readString(Path.of("..", "docker-compose.yml"))).contains(Vault.DEMO_KEY);
     }
 
     @Test

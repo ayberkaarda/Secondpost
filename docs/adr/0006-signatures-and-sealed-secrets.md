@@ -12,7 +12,7 @@ An endpoint is an open address, so its owner must be able to tell a message of S
 - **Every endpoint has a secret of its own.** It is shown once, when it is made.
 - **A rotation has an overlap of up to seven days.** Both secrets sign during that time. An overlap of 0 stops every old secret at once, for one that others have seen.
 - **Only two secrets sign at the same time.** Another rotation with an overlap has to wait until the first one has ended.
-- **Secrets are encrypted in the database** with AES-GCM and a key from the environment. Each is tied to its ID, so a row that is copied to another endpoint cannot be opened.
+- **Secrets are encrypted in the database** with AES-GCM and a key from the environment. Each is tied to its endpoint and its ID, so a row that is copied or moved to another endpoint cannot be opened. Deliveries of such an endpoint wait, and the others go on.
 - **The key can be changed.** The first of several keys seals and all of them open.
 
 ## Alternatives

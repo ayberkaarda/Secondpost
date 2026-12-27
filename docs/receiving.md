@@ -9,10 +9,12 @@ POST /webhooks HTTP/1.1
 Content-Type: application/json
 Webhook-Id: msg_01mavgvcvxehfk7sg2kkts4yek
 Webhook-Timestamp: 1798365600
-Webhook-Signature: v1,NEEtDgHm9DtVgdswGAY6xLkxqUbflkdeQDJ87XuHBFk=
+Webhook-Signature: v1,8cXai9FKUAESzTOlgWEB4K2Znx5Iz4NmOYpfsIij0c8=
 
 {"type":"invoice.paid","timestamp":"2026-12-27T10:00:00Z","data":{"invoice":7}}
 ```
+
+The signature in this example was made with the secret `whsec_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=`, so you can test your program with it. Its clock has to be at that time.
 
 ## What to do
 

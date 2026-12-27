@@ -2,8 +2,10 @@ package dev.secondpost.carrier;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 
 import dev.secondpost.carrier.Gate.ForbiddenAddressException;
+import dev.secondpost.carrier.Gate.SlowNameException;
 import dev.secondpost.domain.Job;
 import dev.secondpost.domain.Outcome;
 import dev.secondpost.domain.Outcome.Failure;
@@ -16,12 +18,18 @@ import java.net.UnknownHostException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.IntFunction;
 import org.apache.hc.client5.http.DnsResolver;
 import org.junit.jupiter.api.Test;
 
@@ -118,6 +126,64 @@ class GateTest {
                 new Gate(Set.of(), new Names().answer("1.1.1.1").answer("127.0.0.1"), Duration.ofSeconds(1)).resolver();
         assertThat(checked.resolve("attacker.example")).hasSize(1);
         assertThatThrownBy(() -> checked.resolve("attacker.example")).isInstanceOf(ForbiddenAddressException.class);
+    }
+
+    /** Somebody whose names never get an answer must not use up the threads of the carrier. */
+    @Test
+    void slowNamesKeepOnlySomeThreads() throws Exception {
+        CountDownLatch end = new CountDownLatch(1);
+        AtomicInteger asked = new AtomicInteger();
+        Gate gate = new Gate(
+                Set.of(),
+                new Names() {
+                    @Override
+                    public InetAddress[] resolve(String host) throws UnknownHostException {
+                        asked.incrementAndGet();
+                        try {
+                            var _ = end.await(20, TimeUnit.SECONDS);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                        return new InetAddress[] {InetAddress.getByName("1.1.1.1")};
+                    }
+                },
+                Duration.ofMillis(500));
+        DnsResolver names = gate.resolver();
+        try (ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor()) {
+            ask(threads, names, 300, _ -> "same.example");
+            assertThat(asked).hasValue(1);
+            ask(threads, names, 3 * Gate.LOOKUPS, i -> i + ".example");
+            assertThat(asked).hasValue(Gate.LOOKUPS);
+            end.countDown();
+            // As soon as the names have answers again.
+            await().untilAsserted(
+                            () -> assertThat(names.resolve("good.example")).hasSize(1));
+        } finally {
+            end.countDown();
+            gate.close();
+        }
+    }
+
+    private static void ask(ExecutorService threads, DnsResolver names, int times, IntFunction<String> name)
+            throws Exception {
+        List<Future<?>> waiting = new ArrayList<>();
+        for (int i = 0; i < times; i++) {
+            String host = name.apply(i);
+            waiting.add(threads.submit(
+                    () -> assertThatThrownBy(() -> names.resolve(host)).isInstanceOf(SlowNameException.class)));
+        }
+        for (Future<?> one : waiting) {
+            one.get(10, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    void aSocketDoesNotConnectToAPortOfAnotherService() throws IOException {
+        Gate gate = new Gate(Set.of(), new Names(), Duration.ofSeconds(1));
+        try (Socket socket = gate.socket()) {
+            InetSocketAddress mail = new InetSocketAddress(InetAddress.getByName("1.1.1.1"), 25);
+            assertThatThrownBy(() -> socket.connect(mail, 100)).isInstanceOf(ForbiddenAddressException.class);
+        }
     }
 
     /** Even if every check of names were missing. */

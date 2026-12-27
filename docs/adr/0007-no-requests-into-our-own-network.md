@@ -12,9 +12,10 @@ Customers type in addresses, and we call them from inside our network. `http://1
 - **Only addresses on the internet are allowed.** The rest are the special-purpose registries of IANA, also IPv6 addresses that contain an IPv4 one.
 - **A name with one address inside is refused** also if its other addresses are fine.
 - **Redirects are not followed.** They count as failures.
-- **Only the ports 80, 443 and from 1024 on** can be used, so nobody speaks to a mail server through us.
+- **Only the ports 80, 443 and from 1024 on** can be used, so nobody speaks to a mail server through us. The API and the socket both check it.
 - **An address that is written as numbers is refused at once** when an endpoint is created. Names are not looked up there, because the answer would say nothing about later.
 - **Exceptions are names, not networks,** and only the configuration of the carrier has them. The demo needs one.
+- **Names are looked up by a limited number of threads,** one lookup for each name at a time. A lookup cannot be stopped, and names that never get an answer would otherwise use up the threads of the carrier.
 
 ## Alternatives
 

@@ -36,8 +36,9 @@ class Notices {
     void disabled(long tenant, String endpoint, Instant failingSince) {
         Instant now = clock.instant().truncatedTo(ChronoUnit.MILLIS);
         jdbc.sql("""
-                        insert into notification (tenant_id, id, kind, endpoint_id, created_at)
-                        values (:tenant, :id, 'ENDPOINT_DISABLED', :endpoint, :now)
+                        insert into notification (tenant_id, id, kind, endpoint_id, url, created_at)
+                        select tenant_id, :id, 'ENDPOINT_DISABLED', id, url, :now from endpoint
+                         where tenant_id = :tenant and id = :endpoint
                         """)
                 .param("tenant", tenant)
                 .param("id", Ids.next("ntf", now))

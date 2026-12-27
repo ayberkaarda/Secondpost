@@ -38,6 +38,43 @@ class HookControllerTest {
     }
 
     @Test
+    void refusesWhatCannotWork() {
+        for (String secret : new String[] {"whsec_", "whsec_not base64!"}) {
+            assertThat(mvc.put().uri("/hooks/wrong/secret").content(secret)).hasStatus(400);
+        }
+        for (String answer :
+                new String[] {"status=0", "status=1000", "status=200&delay=-1", "status=200&delay=60001"}) {
+            assertThat(mvc.put().uri("/hooks/wrong/answer?" + answer)).hasStatus(400);
+            assertThat(mvc.post()
+                            .uri("/hooks/wrong?" + answer)
+                            .header("Webhook-Id", "msg_1")
+                            .content("{}"))
+                    .hasStatus(400);
+        }
+        assertThat(mvc.post().uri("/hooks/wrong").header("Webhook-Id", "msg_1").content("{}"))
+                .hasStatus(200);
+    }
+
+    @Test
+    void remembersOnlyTheNewest() {
+        for (int i = 0; i < HookController.MAX + 5; i++) {
+            assertThat(mvc.post()
+                            .uri("/hooks/busy")
+                            .header("Webhook-Id", "msg_" + i)
+                            .content("{}"))
+                    .hasStatus(200);
+        }
+        assertThat(mvc.get().uri("/received/busy"))
+                .bodyJson()
+                .extractingPath("$.length()")
+                .isEqualTo(HookController.MAX);
+        assertThat(mvc.get().uri("/received/busy"))
+                .bodyJson()
+                .extractingPath("$[0].id")
+                .isEqualTo("msg_5");
+    }
+
+    @Test
     void canBreakAndBeRepaired() {
         assertThat(mvc.put().uri("/hooks/shop/answer?status=500").content("out of paper"))
                 .hasStatus(204);

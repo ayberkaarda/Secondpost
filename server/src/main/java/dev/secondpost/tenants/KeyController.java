@@ -29,7 +29,14 @@ class KeyController {
             @NotNull Role role) {}
 
     /** The only answer that contains the secret. */
-    record CreatedKey(String id, String name, Role role, String secret) {}
+    record CreatedKey(String id, String name, Role role, String secret) {
+
+        /** Without the secret, in case somebody logs it. Spring does at level DEBUG. */
+        @Override
+        public String toString() {
+            return id;
+        }
+    }
 
     record Keys(List<ApiKeys.KeyView> items) {}
 
