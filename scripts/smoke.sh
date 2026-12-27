@@ -1,0 +1,36 @@
+#!/bin/sh
+# Checks a running stack from the outside: an event goes in at one end and comes out at the other.
+set -eu
+API=${API:-http://localhost:${SECONDPOST_PORT:-8080}}
+RECEIVER=${RECEIVER:-http://localhost:${SECONDPOST_RECEIVER_PORT:-8070}}
+KEY=${SECONDPOST_ADMIN_KEY:-demo-admin-key-change-me-0123456789}
+id=smoke-$(date +%s)
+call() { # method, path, body
+  curl -sS -X "$1" "$API$2" -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+    ${3:+--data "$3"}
+}
+expect() { # what, text, answer
+  case "$3" in *"$2"*) echo "ok   $1" ;; *) echo "FAIL $1: $3" >&2; exit 1 ;; esac
+}
+state() { # message, expected state
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    answer=$(call GET "/v1/messages/$1" '')
+    case "$answer" in *"\"state\":\"$2\""*) break ;; esac
+    sleep 1
+  done
+  printf '%s' "$answer"
+}
+name() { printf '%s' "$1" | sed 's/.*"id":"\([^"]*\)".*/\1/'; }
+expect "a request without a key is refused" 401 "$(curl -s -o /dev/null -w '%{http_code}' "$API/v1/endpoints")"
+call PUT "/v1/event-types/$id.good" '{"description":""}' > /dev/null
+call PUT "/v1/event-types/$id.bad" '{"description":""}' > /dev/null
+good=$(call POST /v1/endpoints "{\"url\":\"http://receiver:8070/hooks/$id\",\"description\":\"\",\"eventTypes\":[\"$id.good\"]}")
+expect "an endpoint is created" '"id":"ep_' "$good"
+bad=$(call POST /v1/endpoints "{\"url\":\"http://receiver:8070/hooks/$id?status=500\",\"description\":\"\",\"eventTypes\":[\"$id.bad\"]}")
+sent=$(call POST /v1/messages "{\"type\":\"$id.good\",\"data\":{\"order\":7}}")
+expect "an event is accepted" '"deliveries":1' "$sent"
+expect "it is delivered" '"state":"DELIVERED"' "$(state "$(name "$sent")" DELIVERED)"
+expect "the endpoint has it, with its ID" "$(name "$sent")" "$(curl -sS "$RECEIVER/received/$id")"
+broken=$(call POST /v1/messages "{\"type\":\"$id.bad\",\"data\":{}}")
+expect "the log says what a broken endpoint answered" 'always answers 500' "$(state "$(name "$broken")" FAILED)"
+call DELETE "/v1/endpoints/$(name "$good")" '' && call DELETE "/v1/endpoints/$(name "$bad")" ''

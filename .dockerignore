@@ -1,0 +1,12 @@
+*
+!gradle
+!gradlew
+!*.kts
+!*.lockfile
+!gradle.properties
+!domain
+!carrier
+!receiver
+!server
+**/build
+**/src/test
