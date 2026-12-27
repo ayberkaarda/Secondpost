@@ -2,7 +2,10 @@ package dev.secondpost.dispatch;
 
 import dev.secondpost.dispatch.DeliveryStore.Open;
 import dev.secondpost.domain.Outcome;
+import dev.secondpost.domain.RetrySchedule;
+import java.time.Duration;
 import java.util.Optional;
+import java.util.concurrent.ThreadLocalRandom;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
@@ -25,12 +28,15 @@ class Outcomes {
     private final DeliveryStore store;
     private final TransactionTemplate transaction;
     private final JsonMapper json;
+    private final RetrySchedule retries;
 
     Outcomes(
             DeliveryStore store,
             @Qualifier(DispatchConfiguration.DISPATCH) PlatformTransactionManager transactions,
-            JsonMapper json) {
+            JsonMapper json,
+            DispatchProperties properties) {
         this.store = store;
+        this.retries = properties.retries();
         this.transaction = new TransactionTemplate(transactions);
         // While one of the two programs is newer, it may say more than the other knows.
         this.json = json.rebuild()
@@ -58,14 +64,22 @@ class Outcomes {
                 return;
             }
             Open delivery = found.get();
-            store.count(outcome.delivery());
+            boolean replay = delivery.isReplay(outcome.claim());
+            store.count(outcome.delivery(), replay);
             if (outcome.succeeded()) {
                 // Also if it is late: the endpoint has the message, so nobody has to send it again.
                 if (!delivery.state().equals("DELIVERED")) {
                     store.finish(outcome.delivery(), "DELIVERED");
                 }
             } else if (delivery.state().equals("SENDING") && delivery.claim() == outcome.claim()) {
-                store.finish(outcome.delivery(), "FAILED");
+                Optional<Duration> wait = replay
+                        ? Optional.empty()
+                        : retries.after(
+                                delivery.tries() + 1,
+                                ThreadLocalRandom.current().nextDouble());
+                wait.ifPresentOrElse(
+                        time -> store.retry(outcome.delivery(), time),
+                        () -> store.finish(outcome.delivery(), "FAILED"));
             }
         });
     }

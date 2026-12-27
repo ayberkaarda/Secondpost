@@ -6,6 +6,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
+import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -18,7 +19,18 @@ class DeliveryStore {
     record Claimed(String id, int claim, String message, String url, String body, OffsetDateTime until) {}
 
     /** A delivery that an outcome is about. */
-    record Open(long tenant, String state, int claim, int attempts) {}
+    record Open(
+            long tenant,
+            String state,
+            int claim,
+            int attempts,
+            int tries,
+            @Nullable Integer replayAfter) {
+
+        boolean isReplay(int claim) {
+            return replayAfter != null && claim > replayAfter;
+        }
+    }
 
     private final JdbcClient jdbc;
 
@@ -61,7 +73,8 @@ class DeliveryStore {
     /** Makes a delivery due again that did not get to the broker, unless something has happened to it since. */
     void release(Claimed delivery, Duration pause) {
         jdbc.sql("""
-                        update delivery set state = 'QUEUED', next_attempt_at = now() + :pause * interval '1 ms'
+                        update delivery set state = case when tries = 0 or replay_after is not null then 'QUEUED' else 'RETRYING' end,
+                               next_attempt_at = now() + :pause * interval '1 ms'
                          where id = :id and claim = :claim and state = 'SENDING'
                         """)
                 .param("pause", pause.toMillis())
@@ -72,10 +85,16 @@ class DeliveryStore {
 
     /** Locks a delivery until the transaction ends. */
     Optional<Open> lock(String id) {
-        return jdbc.sql("select tenant_id, state, claim, attempts from delivery where id = :id for update")
+        return jdbc.sql(
+                        "select tenant_id, state, claim, attempts, tries, replay_after from delivery where id = :id for update")
                 .param("id", id)
                 .query((rs, _) -> new Open(
-                        rs.getLong("tenant_id"), rs.getString("state"), rs.getInt("claim"), rs.getInt("attempts")))
+                        rs.getLong("tenant_id"),
+                        rs.getString("state"),
+                        rs.getInt("claim"),
+                        rs.getInt("attempts"),
+                        rs.getInt("tries"),
+                        rs.getObject("replay_after", Integer.class)))
                 .optional();
     }
 
@@ -83,9 +102,9 @@ class DeliveryStore {
     boolean record(Open delivery, Outcome outcome) {
         return jdbc.sql("""
                         insert into attempt (tenant_id, delivery_id, number, claim, sent_at, millis, status, failure,
-                                             excerpt, bytes)
+                                             excerpt, bytes, replay)
                         values (:tenant, :id, :number, :claim, :sentAt, :millis, nullif(:status, 0), :failure, :excerpt,
-                                :bytes)
+                                :bytes, :replay)
                         on conflict (tenant_id, delivery_id, claim) do nothing
                         """)
                         .param("tenant", delivery.tenant())
@@ -102,14 +121,23 @@ class DeliveryStore {
                                         : outcome.failure().name())
                         .param("excerpt", outcome.excerpt())
                         .param("bytes", outcome.bytes())
+                        .param("replay", delivery.isReplay(outcome.claim()))
                         .update()
                 == 1;
     }
 
-    void count(String id) {
-        jdbc.sql("update delivery set attempts = attempts + 1 where id = :id")
+    void count(String id, boolean replay) {
+        jdbc.sql("update delivery set attempts = attempts + 1, tries = tries + :try where id = :id")
+                .param("try", replay ? 0 : 1)
                 .param("id", id)
                 .update();
+    }
+
+    void retry(String id, Duration wait) {
+        jdbc.sql("""
+                        update delivery set state = 'RETRYING', next_attempt_at = now() + :wait * interval '1 ms'
+                         where id = :id
+                        """).param("wait", wait.toMillis()).param("id", id).update();
     }
 
     void finish(String id, String state) {
