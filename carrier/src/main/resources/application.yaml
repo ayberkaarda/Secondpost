@@ -1,0 +1,35 @@
+spring:
+  application:
+    name: secondpost-carrier
+  threads:
+    virtual:
+      enabled: true
+  rabbitmq:
+    addresses: ${SECONDPOST_RABBIT:amqp://guest:guest@localhost:5672}
+    connection-timeout: 3s
+    publisher-confirm-type: correlated
+    listener:
+      simple:
+        # Jobs at the same time in this process.
+        prefetch: ${SECONDPOST_CARRIER_PARALLEL:500}
+
+secondpost:
+  carrier:
+    connect-timeout: 5s
+    timeout: 15s
+    max-answer: 65536
+
+# Only for the operator. A carrier serves nobody.
+server:
+  port: ${SECONDPOST_CARRIER_PORT:8082}
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true

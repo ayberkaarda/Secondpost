@@ -1,0 +1,161 @@
+name: secondpost
+
+services:
+  # Not published on the host. Use `docker compose exec postgres psql -U postgres secondpost` to look inside.
+  postgres:
+    image: postgres:18.7-alpine
+    environment:
+      POSTGRES_DB: secondpost
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${SECONDPOST_DB_SUPERUSER_PASSWORD:-superuser-change-me}
+      SECONDPOST_DB_OWNER_PASSWORD: ${SECONDPOST_DB_OWNER_PASSWORD:-owner-change-me}
+      SECONDPOST_DB_APP_PASSWORD: ${SECONDPOST_DB_APP_PASSWORD:-app-change-me}
+      SECONDPOST_DB_DISPATCH_PASSWORD: ${SECONDPOST_DB_DISPATCH_PASSWORD:-dispatch-change-me}
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./scripts/db/init-roles.sh:/docker-entrypoint-initdb.d/10-init-roles.sh:ro
+    networks: [inside]
+    healthcheck:
+      # Over TCP: the temporary server that runs the init script listens on the socket only.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d secondpost"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  # Keeps nothing that would be missed, so it has no volume.
+  rabbitmq:
+    image: rabbitmq:4.4.2-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: secondpost
+      RABBITMQ_DEFAULT_PASS: ${SECONDPOST_RABBIT_PASSWORD:-rabbit-change-me}
+    networks: [inside, jobs]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 10s
+      start_period: 40s
+      retries: 20
+
+  # Applies the migrations and exits. Only this container and the next one know the password of the schema owner.
+  migrate:
+    image: secondpost-server
+    build:
+      context: .
+      args:
+        PROGRAM: server
+    command: ["migrate"]
+    environment: &owner
+      SECONDPOST_DB_URL: jdbc:postgresql://postgres:5432/secondpost
+      SECONDPOST_DB_OWNER: secondpost_owner
+      SECONDPOST_DB_OWNER_PASSWORD: ${SECONDPOST_DB_OWNER_PASSWORD:-owner-change-me}
+    networks: [inside]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Creates the tenant of the demo with a known key. Does nothing if it exists.
+  demo-tenant:
+    image: secondpost-server
+    command: ["create-tenant", "fennbrook-billing"]
+    environment:
+      <<: *owner
+      SECONDPOST_ADMIN_KEY: ${SECONDPOST_ADMIN_KEY:-demo-admin-key-change-me-0123456789}
+    networks: [inside]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  server:
+    image: secondpost-server
+    restart: unless-stopped
+    environment:
+      SECONDPOST_DB_URL: jdbc:postgresql://postgres:5432/secondpost
+      SECONDPOST_DB_USER: secondpost_app
+      SECONDPOST_DB_PASSWORD: ${SECONDPOST_DB_APP_PASSWORD:-app-change-me}
+      SECONDPOST_DB_DISPATCH_PASSWORD: ${SECONDPOST_DB_DISPATCH_PASSWORD:-dispatch-change-me}
+      SECONDPOST_RABBIT: amqp://secondpost:${SECONDPOST_RABBIT_PASSWORD:-rabbit-change-me}@rabbitmq:5672
+      # The receiver of the demo has no certificate.
+      SECONDPOST_ALLOW_HTTP: "true"
+      LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+    networks: [inside, outside]
+    ports:
+      - "127.0.0.1:${SECONDPOST_PORT:-8080}:8080"
+    depends_on:
+      demo-tenant:
+        condition: service_completed_successfully
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8081/actuator/health/readiness | grep -q UP"]
+      interval: 5s
+      timeout: 3s
+      start_period: 40s
+      retries: 20
+
+  # Speaks to strangers, so it is in no network with the database.
+  carrier:
+    image: secondpost-carrier
+    restart: unless-stopped
+    build:
+      context: .
+      args:
+        PROGRAM: carrier
+    environment:
+      SECONDPOST_RABBIT: amqp://secondpost:${SECONDPOST_RABBIT_PASSWORD:-rabbit-change-me}@rabbitmq:5672
+      LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+    networks: [jobs, outside]
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8082/actuator/health/readiness | grep -q UP"]
+      interval: 5s
+      timeout: 3s
+      start_period: 40s
+      retries: 20
+
+  # Plays the endpoints of customers.
+  receiver:
+    image: secondpost-receiver
+    build:
+      context: .
+      args:
+        PROGRAM: receiver
+    networks: [outside]
+    ports:
+      - "127.0.0.1:${SECONDPOST_RECEIVER_PORT:-8070}:8070"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8070/actuator/health | grep -q UP"]
+      interval: 5s
+      timeout: 3s
+      start_period: 40s
+      retries: 20
+
+  # Creates event types and endpoints and sends some events through the public API, then exits. Harmless to run again.
+  seed:
+    image: curlimages/curl:8.24.0
+    entrypoint: ["sh", "/seed.sh"]
+    environment:
+      API: http://server:8080
+      RECEIVER: http://receiver:8070
+      KEY: ${SECONDPOST_ADMIN_KEY:-demo-admin-key-change-me-0123456789}
+    volumes:
+      - ./scripts/seed.sh:/seed.sh:ro
+    networks: [outside]
+    depends_on:
+      server:
+        condition: service_healthy
+      carrier:
+        condition: service_healthy
+      receiver:
+        condition: service_healthy
+
+networks:
+  inside:
+    internal: true
+  jobs:
+    internal: true
+  outside:
+
+volumes:
+  pgdata:
