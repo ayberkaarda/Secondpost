@@ -4,7 +4,7 @@ const NAME = 'secondpost.key';
 
 const stored = ref(sessionStorage.getItem(NAME));
 
-/** The API key of this tab, or null. The browser forgets it with the tab (docs/adr/0010). */
+/** The API key of this tab, or null. How long the browser keeps it is in docs/adr/0010. */
 export const key = computed(() => stored.value);
 
 /** Whether the service refused the key, so that nobody wonders why the page is gone. */

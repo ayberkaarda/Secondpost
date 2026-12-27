@@ -44,8 +44,7 @@ async function submit() {
     <section class="card" aria-labelledby="title">
         <h1 id="title">Sign in with an API key</h1>
         <p class="intro">
-            The key decides what you see and what you may do. It stays in this tab and is forgotten when you
-            close it.
+            The key decides what you see and what you may do. It stays in this tab until you sign out.
         </p>
         <form @submit.prevent="submit">
             <label for="key">API key</label>
