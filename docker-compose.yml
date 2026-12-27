@@ -70,7 +70,8 @@ services:
     command: ["create-tenant", "fennbrook-billing"]
     environment:
       <<: *owner
-      SECONDPOST_ADMIN_KEY: ${SECONDPOST_ADMIN_KEY:-demo-admin-key-change-me-0123456789}
+      # The key that everybody can read here is only used if you say nothing. Empty means a random one, shown once.
+      SECONDPOST_ADMIN_KEY: ${SECONDPOST_ADMIN_KEY-demo-admin-key-change-me-0123456789}
     networks: [inside]
     depends_on:
       migrate:
@@ -163,7 +164,7 @@ services:
     environment:
       API: http://server:8080
       RECEIVER: http://receiver:8070
-      KEY: ${SECONDPOST_ADMIN_KEY:-demo-admin-key-change-me-0123456789}
+      KEY: ${SECONDPOST_ADMIN_KEY-demo-admin-key-change-me-0123456789}
     volumes:
       - ./scripts/seed.sh:/seed.sh:ro
     networks: [outside]
