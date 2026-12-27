@@ -22,6 +22,7 @@ class NotificationController {
         ENDPOINT_DISABLED
     }
 
+    /** @param url of the endpoint at that time */
     record Notification(String id, NotificationKind kind, String endpointId, String url, Instant createdAt) {}
 
     record NotificationList(List<Notification> items) {}
@@ -40,9 +41,8 @@ class NotificationController {
         return new NotificationList(tenancy.read(
                 caller.tenant(),
                 () -> jdbc.sql("""
-                        select n.id, n.kind, n.endpoint_id, e.url, n.created_at from notification n
-                          join endpoint e on e.tenant_id = n.tenant_id and e.id = n.endpoint_id
-                         where n.tenant_id = :tenant order by n.id desc limit 100
+                        select id, kind, endpoint_id, url, created_at from notification
+                         where tenant_id = :tenant order by id desc limit 100
                         """)
                         .param("tenant", caller.tenant())
                         .query((rs, _) -> new Notification(

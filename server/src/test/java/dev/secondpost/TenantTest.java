@@ -120,8 +120,8 @@ class TenantTest {
         other.endpoint("order.paid", "https://example.com");
         other.message("order.paid");
         Infrastructure.admin().sql("""
-                        insert into notification (tenant_id, id, kind, endpoint_id, created_at)
-                        select tenant_id, 'ntf_' || substr(id, 4), 'ENDPOINT_DISABLED', id, now() from endpoint
+                        insert into notification (tenant_id, id, kind, endpoint_id, url, created_at)
+                        select tenant_id, 'ntf_' || substr(id, 4), 'ENDPOINT_DISABLED', id, url, now() from endpoint
                         on conflict do nothing
                         """).update();
         Infrastructure.admin().sql("""

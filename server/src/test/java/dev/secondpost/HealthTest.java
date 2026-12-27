@@ -223,6 +223,16 @@ class HealthTest {
                     assertThat(notice.path("kind").asString()).isEqualTo("ENDPOINT_DISABLED");
                     assertThat(notice.path("endpointId").asString()).isEqualTo(id);
                 });
+        // The notice is about the address of that time.
+        Map<String, Object> moved = Map.of("url", url(), "description", "", "eventTypes", List.of("order.paid"));
+        client.send(HttpMethod.PUT, "/v1/endpoints/" + id, moved).expect(200);
+        assertThat(client.get("/v1/notifications").body().at("/items/0/url").asString())
+                .isEqualTo(url);
+        client.send(
+                        HttpMethod.PUT,
+                        "/v1/endpoints/" + id,
+                        Map.of("url", url, "description", "", "eventTypes", List.of("order.paid")))
+                .expect(200);
         await().until(() -> carrier.jobs(reader).size() == 1);
         assertThat(carrier.jobs(reader).getFirst().body()).contains("\"type\":\"secondpost.endpoint.disabled\"", id);
         assertThat(api.tenant().get("/v1/notifications").body().path("items")).isEmpty();
