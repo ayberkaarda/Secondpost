@@ -51,6 +51,10 @@ secondpost:
     batch: 200
     lease: 60s
     listeners: 4
+    # Seven attempts in about six hours.
+    retries:
+      waits: ${SECONDPOST_RETRIES:1m,3m,8m,30m,75m,260m}
+      jitter: 0.1
 
 server:
   port: 8080

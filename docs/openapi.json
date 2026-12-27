@@ -390,6 +390,142 @@
         }
       }
     },
+    "/v1/endpoints/{id}/replay" : {
+      "get" : {
+        "tags" : [
+          "delivery-controller"
+        ],
+        "operationId" : "countRange",
+        "parameters" : [
+          {
+            "name" : "id",
+            "in" : "path",
+            "required" : true,
+            "schema" : {
+              "type" : "string"
+            }
+          },
+          {
+            "name" : "range",
+            "in" : "query",
+            "required" : true,
+            "schema" : {
+              "$ref" : "#/components/schemas/RangeRequest"
+            }
+          }
+        ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/RangeCount"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "The request was refused",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post" : {
+        "tags" : [
+          "delivery-controller"
+        ],
+        "operationId" : "replayRange",
+        "parameters" : [
+          {
+            "name" : "id",
+            "in" : "path",
+            "required" : true,
+            "schema" : {
+              "type" : "string"
+            }
+          }
+        ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/RangeRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "202" : {
+            "description" : "Accepted",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/RangeReplay"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "The request was refused",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/deliveries/{id}/replay" : {
+      "post" : {
+        "tags" : [
+          "delivery-controller"
+        ],
+        "operationId" : "replay",
+        "parameters" : [
+          {
+            "name" : "id",
+            "in" : "path",
+            "required" : true,
+            "schema" : {
+              "type" : "string"
+            }
+          }
+        ],
+        "responses" : {
+          "202" : {
+            "description" : "Accepted",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Delivery"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "The request was refused",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/messages/{id}" : {
       "get" : {
         "tags" : [
@@ -473,6 +609,142 @@
               "*/*" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/EventTypeList"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "The request was refused",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/deliveries" : {
+      "get" : {
+        "tags" : [
+          "delivery-controller"
+        ],
+        "operationId" : "list_3",
+        "parameters" : [
+          {
+            "name" : "state",
+            "in" : "query",
+            "required" : false,
+            "schema" : {
+              "type" : [
+                "string",
+                "null"
+              ],
+              "enum" : [
+                "QUEUED",
+                "SENDING",
+                "RETRYING",
+                "DELIVERED",
+                "FAILED",
+                "CANCELLED"
+              ]
+            }
+          },
+          {
+            "name" : "endpoint",
+            "in" : "query",
+            "required" : false,
+            "schema" : {
+              "type" : [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name" : "type",
+            "in" : "query",
+            "required" : false,
+            "schema" : {
+              "type" : [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name" : "before",
+            "in" : "query",
+            "required" : false,
+            "schema" : {
+              "type" : [
+                "string",
+                "null"
+              ]
+            }
+          },
+          {
+            "name" : "limit",
+            "in" : "query",
+            "required" : false,
+            "schema" : {
+              "type" : "integer",
+              "format" : "int32",
+              "default" : 50,
+              "maximum" : 200,
+              "minimum" : 1
+            }
+          }
+        ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/DeliveryPage"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "The request was refused",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/deliveries/{id}" : {
+      "get" : {
+        "tags" : [
+          "delivery-controller"
+        ],
+        "operationId" : "get_2",
+        "parameters" : [
+          {
+            "name" : "id",
+            "in" : "path",
+            "required" : true,
+            "schema" : {
+              "type" : "string"
+            }
+          }
+        ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/DeliveryDetail"
                 }
               }
             }
@@ -717,56 +989,50 @@
           "secret"
         ]
       },
-      "Attempt" : {
+      "RangeRequest" : {
         "type" : "object",
         "properties" : {
-          "number" : {
-            "type" : "integer",
-            "format" : "int32"
-          },
-          "sentAt" : {
+          "from" : {
             "type" : "string",
             "format" : "date-time"
           },
-          "millis" : {
+          "to" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        },
+        "required" : [
+          "from",
+          "to"
+        ]
+      },
+      "RangeReplay" : {
+        "type" : "object",
+        "properties" : {
+          "replayed" : {
             "type" : "integer",
-            "format" : "int64"
-          },
-          "status" : {
-            "type" : [
-              "integer",
-              "null"
-            ],
             "format" : "int32"
           },
-          "failure" : {
-            "type" : [
-              "string",
-              "null"
-            ]
-          },
-          "excerpt" : {
-            "type" : "string"
-          },
-          "bytes" : {
+          "left" : {
             "type" : "integer",
             "format" : "int64"
           }
         },
         "required" : [
-          "bytes",
-          "excerpt",
-          "failure",
-          "millis",
-          "number",
-          "sentAt",
-          "status"
+          "left",
+          "replayed"
         ]
       },
       "Delivery" : {
         "type" : "object",
         "properties" : {
           "id" : {
+            "type" : "string"
+          },
+          "messageId" : {
+            "type" : "string"
+          },
+          "type" : {
             "type" : "string"
           },
           "endpointId" : {
@@ -776,7 +1042,19 @@
             "type" : "string"
           },
           "state" : {
-            "type" : "string"
+            "type" : "string",
+            "enum" : [
+              "QUEUED",
+              "SENDING",
+              "RETRYING",
+              "DELIVERED",
+              "FAILED",
+              "CANCELLED"
+            ]
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
           },
           "nextAttemptAt" : {
             "type" : [
@@ -786,18 +1064,42 @@
             "format" : "date-time"
           },
           "attempts" : {
-            "type" : "array",
-            "items" : {
-              "$ref" : "#/components/schemas/Attempt"
-            }
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "lastAttemptAt" : {
+            "type" : [
+              "string",
+              "null"
+            ],
+            "format" : "date-time"
+          },
+          "lastStatus" : {
+            "type" : [
+              "integer",
+              "null"
+            ],
+            "format" : "int32"
+          },
+          "lastFailure" : {
+            "type" : [
+              "string",
+              "null"
+            ]
           }
         },
         "required" : [
           "attempts",
+          "createdAt",
           "endpointId",
           "id",
+          "lastAttemptAt",
+          "lastFailure",
+          "lastStatus",
+          "messageId",
           "nextAttemptAt",
           "state",
+          "type",
           "url"
         ]
       },
@@ -929,6 +1231,111 @@
         },
         "required" : [
           "items"
+        ]
+      },
+      "RangeCount" : {
+        "type" : "object",
+        "properties" : {
+          "failed" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        },
+        "required" : [
+          "failed"
+        ]
+      },
+      "DeliveryPage" : {
+        "type" : "object",
+        "properties" : {
+          "items" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/Delivery"
+            }
+          },
+          "next" : {
+            "type" : [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required" : [
+          "items",
+          "next"
+        ]
+      },
+      "Attempt" : {
+        "type" : "object",
+        "properties" : {
+          "number" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "replay" : {
+            "type" : "boolean"
+          },
+          "sentAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "millis" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "status" : {
+            "type" : [
+              "integer",
+              "null"
+            ],
+            "format" : "int32"
+          },
+          "failure" : {
+            "type" : [
+              "string",
+              "null"
+            ]
+          },
+          "excerpt" : {
+            "type" : "string"
+          },
+          "bytes" : {
+            "type" : "integer",
+            "format" : "int64"
+          }
+        },
+        "required" : [
+          "bytes",
+          "excerpt",
+          "failure",
+          "millis",
+          "number",
+          "replay",
+          "sentAt",
+          "status"
+        ]
+      },
+      "DeliveryDetail" : {
+        "type" : "object",
+        "properties" : {
+          "delivery" : {
+            "$ref" : "#/components/schemas/Delivery"
+          },
+          "body" : {
+            "type" : "string"
+          },
+          "attempts" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/Attempt"
+            }
+          }
+        },
+        "required" : [
+          "attempts",
+          "body",
+          "delivery"
         ]
       },
       "Problem" : {

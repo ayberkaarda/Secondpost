@@ -32,5 +32,10 @@ expect "an event is accepted" '"deliveries":1' "$sent"
 expect "it is delivered" '"state":"DELIVERED"' "$(state "$(name "$sent")" DELIVERED)"
 expect "the endpoint has it, with its ID" "$(name "$sent")" "$(curl -sS "$RECEIVER/received/$id")"
 broken=$(call POST /v1/messages "{\"type\":\"$id.bad\",\"data\":{}}")
-expect "the log says what a broken endpoint answered" 'always answers 500' "$(state "$(name "$broken")" FAILED)"
+waiting=$(state "$(name "$broken")" RETRYING)
+expect "a broken endpoint gets it again later" '"state":"RETRYING"' "$waiting"
+delivery=$(printf '%s' "$waiting" | sed 's/.*"id":"\(dlv_[^"]*\)".*/\1/')
+expect "the log says what it answered" 'always answers 500' "$(call GET "/v1/deliveries/$delivery" '')"
+arrived=$(call GET "/v1/deliveries?type=$id.good" '' | sed 's/.*"id":"\(dlv_[^"]*\)".*/\1/')
+expect "a delivery is replayed" '"state":"QUEUED"' "$(call POST "/v1/deliveries/$arrived/replay" '')"
 call DELETE "/v1/endpoints/$(name "$good")" '' && call DELETE "/v1/endpoints/$(name "$bad")" ''
