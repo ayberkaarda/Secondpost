@@ -1,12 +1,15 @@
 package dev.secondpost.dispatch;
 
 import dev.secondpost.domain.Health;
+import dev.secondpost.domain.HealthPolicy;
 import dev.secondpost.domain.Outcome;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Optional;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -22,51 +25,77 @@ class HealthStore {
         this.jdbc = jdbc;
     }
 
+    /** An endpoint of a tenant. In the order in which they are locked. */
+    record Endpoint(long tenant, String id) implements Comparable<Endpoint> {
+
+        @Override
+        public int compareTo(Endpoint other) {
+            return id.compareTo(other.id);
+        }
+    }
+
+    private static final String SELECT = """
+            select failing_since, silent, open_since, probe_at, probes from endpoint_health
+             where tenant_id = :tenant and endpoint_id = :endpoint
+            """;
+
     /**
-     * Whether another success would change nothing that matters. Without this, every success of a busy endpoint would
-     * wait for the one before.
+     * Whether these outcomes would change nothing that matters: the endpoint is known to be good or known to answer with
+     * errors, and that was written down less than a second ago. Without this, all outcomes of a busy endpoint would wait
+     * for each other.
      */
-    boolean isKnownToBeGood(long tenant, String endpoint) {
-        return jdbc.sql("""
-                        select 1 from endpoint_health
-                         where tenant_id = :tenant and endpoint_id = :endpoint and failing_since is null
-                           and last_success_at > now() - interval '1 second'
-                        """)
-                .param("tenant", tenant)
-                .param("endpoint", endpoint)
-                .query(Integer.class)
-                .optional()
-                .isPresent();
+    boolean isOldNews(Endpoint endpoint, List<Outcome> outcomes, Instant now, HealthPolicy policy) {
+        Optional<Health> recent = jdbc.sql(SELECT + " and last_attempt_at > now() - interval '1 second'")
+                .param("tenant", endpoint.tenant())
+                .param("endpoint", endpoint.id())
+                .query((rs, _) -> health(rs))
+                .optional();
+        if (recent.isEmpty() || recent.get().isHopeless(now, policy)) {
+            return false;
+        }
+        Health health = recent.get();
+        return outcomes.stream()
+                .allMatch(outcome -> health.after(outcome, now, policy).equals(health));
     }
 
     /** Locks the row until the transaction ends. */
-    Health lock(long tenant, String endpoint) {
+    Health lock(Endpoint endpoint) {
         jdbc.sql("""
                         insert into endpoint_health (tenant_id, endpoint_id) values (:tenant, :endpoint)
                         on conflict do nothing
-                        """).param("tenant", tenant).param("endpoint", endpoint).update();
-        return jdbc.sql("""
-                        select failing_since, silent, open_since, probe_at, probes from endpoint_health
-                         where tenant_id = :tenant and endpoint_id = :endpoint for update
                         """)
-                .param("tenant", tenant)
-                .param("endpoint", endpoint)
-                .query((rs, _) -> new Health(
-                        instant(rs, "failing_since"),
-                        rs.getInt("silent"),
-                        instant(rs, "open_since"),
-                        instant(rs, "probe_at"),
-                        rs.getInt("probes")))
+                .param("tenant", endpoint.tenant())
+                .param("endpoint", endpoint.id())
+                .update();
+        return jdbc.sql(SELECT + " for update")
+                .param("tenant", endpoint.tenant())
+                .param("endpoint", endpoint.id())
+                .query((rs, _) -> health(rs))
                 .single();
     }
 
-    void save(long tenant, String endpoint, Health health, Outcome outcome) {
+    private static Health health(ResultSet rs) throws SQLException {
+        return new Health(
+                instant(rs, "failing_since"),
+                rs.getInt("silent"),
+                instant(rs, "open_since"),
+                instant(rs, "probe_at"),
+                rs.getInt("probes"));
+    }
+
+    /** @param outcomes at least one, oldest first */
+    void save(Endpoint endpoint, Health health, List<Outcome> outcomes) {
+        Outcome last = outcomes.getLast();
+        Instant success = outcomes.stream()
+                .filter(Outcome::succeeded)
+                .map(Outcome::sentAt)
+                .max(Instant::compareTo)
+                .orElse(null);
         jdbc.sql("""
                         update endpoint_health
                            set failing_since = :failingSince, silent = :silent, open_since = :openSince,
                                probe_at = :probeAt, probes = :probes,
-                               last_success_at = case when :succeeded then greatest(last_success_at, :sentAt)
-                                                      else last_success_at end,
+                               last_success_at = greatest(last_success_at, :success),
                                last_attempt_at = :sentAt, last_status = nullif(:status, 0), last_failure = :failure,
                                last_excerpt = :excerpt
                          where tenant_id = :tenant and endpoint_id = :endpoint
@@ -76,26 +105,28 @@ class HealthStore {
                 .param("openSince", at(health.openSince()))
                 .param("probeAt", at(health.probeAt()))
                 .param("probes", health.probes())
-                .param("succeeded", outcome.succeeded())
-                .param("sentAt", at(outcome.sentAt()))
-                .param("status", outcome.status())
-                .param(
-                        "failure",
-                        outcome.failure() == null ? null : outcome.failure().name())
-                .param("excerpt", outcome.excerpt())
-                .param("tenant", tenant)
-                .param("endpoint", endpoint)
+                .param("success", at(success))
+                .param("sentAt", at(last.sentAt()))
+                .param("status", last.status())
+                .param("failure", last.failure() == null ? null : last.failure().name())
+                .param("excerpt", DeliveryStore.storable(last.excerpt()))
+                .param("tenant", endpoint.tenant())
+                .param("endpoint", endpoint.id())
                 .update();
     }
 
     /** False if somebody else has done it, or is changing the endpoint now. Then the next failure tries again. */
-    boolean disable(long tenant, String endpoint) {
+    boolean disable(Endpoint endpoint) {
         return jdbc.sql("""
                         update endpoint set disabled_at = now() where id in (
                             select id from endpoint
                              where tenant_id = :tenant and id = :endpoint and disabled_at is null and deleted_at is null
                                for no key update skip locked)
-                        """).param("tenant", tenant).param("endpoint", endpoint).update() == 1;
+                        """)
+                        .param("tenant", endpoint.tenant())
+                        .param("endpoint", endpoint.id())
+                        .update()
+                == 1;
     }
 
     private static @Nullable OffsetDateTime at(@Nullable Instant instant) {

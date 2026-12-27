@@ -88,6 +88,8 @@ services:
       SECONDPOST_REDIS: redis://redis:6379
       # The receiver of the demo has no certificate.
       SECONDPOST_ALLOW_HTTP: "true"
+      SECONDPOST_TELEMETRY: ${SECONDPOST_TELEMETRY:-false}
+      SECONDPOST_OTLP: http://telemetry:4318
       # Seals the signing secrets. Make your own: openssl rand -base64 32
       SECONDPOST_SECRET_KEYS: ${SECONDPOST_SECRET_KEYS:-ZGVtby1zZWNyZXQta2V5LWNoYW5nZS1tZS0wMTIzNDU=}
       LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
@@ -99,6 +101,9 @@ services:
         condition: service_completed_successfully
       rabbitmq:
         condition: service_healthy
+      # Not needed, but the limits begin with it.
+      redis:
+        condition: service_started
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8081/actuator/health/readiness | grep -q UP"]
       interval: 5s
@@ -118,6 +123,8 @@ services:
       SECONDPOST_RABBIT: amqp://secondpost:${SECONDPOST_RABBIT_PASSWORD:-rabbit-change-me}@rabbitmq:5672
       # The receiver of the demo is in our own network. Leave this empty in production.
       SECONDPOST_INTERNAL_HOSTS: receiver
+      SECONDPOST_TELEMETRY: ${SECONDPOST_TELEMETRY:-false}
+      SECONDPOST_OTLP: http://telemetry:4318
       LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
     networks: [jobs, outside]
     depends_on:
@@ -165,6 +172,21 @@ services:
         condition: service_healthy
       receiver:
         condition: service_healthy
+
+  # Grafana with stores for metrics and traces:
+  # SECONDPOST_TELEMETRY=true docker compose --profile observability up -d
+  telemetry:
+    image: grafana/otel-lgtm:0.44.0
+    profiles: ["observability"]
+    healthcheck:
+      # The image brings the check itself, but gives up early on a busy computer.
+      start_period: 180s
+    networks: [outside]
+    ports:
+      - "127.0.0.1:${SECONDPOST_GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - ./deploy/grafana/secondpost.json:/otel-lgtm/grafana/conf/provisioning/dashboards/secondpost.json:ro
+      - ./deploy/grafana/dashboards.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/secondpost.yaml:ro
 
 networks:
   inside:

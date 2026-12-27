@@ -15,6 +15,7 @@ An endpoint that hangs holds each request for 15 seconds. With enough messages f
 - **An error is an answer.** An endpoint that says 500 needs a place for some milliseconds, so its messages keep their schedule. Holding them back would only hide the errors from its owner.
 - **After 72 hours without a success an endpoint is disabled.** What waits for it fails, and so does what comes later, so that everything can be replayed once it works. Deleting it instead would lose events without a trace.
 - **The tenant is told** in `GET /v1/notifications`, and with the event `secondpost.endpoint.disabled` if it subscribes another endpoint to that.
+- **Results are written in batches,** up to 100 in one transaction. The health of an endpoint is written only if it changes, and otherwise once a second. With a transaction for each result, all results of a busy endpoint wait for the same row, and the results of healthy endpoints wait behind them.
 - **All of this is in PostgreSQL,** next to the schedule. The rules themselves are the class `Health` in `domain`.
 
 ## Alternatives
@@ -26,4 +27,5 @@ An endpoint that hangs holds each request for 15 seconds. With enough messages f
 
 - One endpoint gets at most 20 requests at the same time. If it needs 100 ms for each, that is 200 messages per second.
 - Every round looks at each endpoint that has something waiting, so its cost grows with their number and not with the number of deliveries.
+- What this is worth is measured, and the first measurements found mistakes that no test had seen ([benchmarks](../benchmarks.md)).
 - The time until an endpoint is disabled begins with its first failure, not with its last success. One without traffic is never disabled.

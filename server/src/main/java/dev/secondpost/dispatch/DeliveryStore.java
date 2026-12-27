@@ -2,6 +2,7 @@ package dev.secondpost.dispatch;
 
 import dev.secondpost.domain.Outcome;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Arrays;
@@ -23,6 +24,7 @@ class DeliveryStore {
             String message,
             String url,
             String body,
+            @Nullable String trace,
             OffsetDateTime until,
             List<Sealed> secrets) {}
 
@@ -37,7 +39,8 @@ class DeliveryStore {
             int claim,
             int attempts,
             int tries,
-            @Nullable Integer replayAfter) {
+            @Nullable Integer replayAfter,
+            Instant createdAt) {
 
         boolean isReplay(int claim) {
             return replayAfter != null && claim > replayAfter;
@@ -69,6 +72,8 @@ class DeliveryStore {
 
     /** Must be called in a transaction, which holds the lock. False if another instance has it. */
     boolean takeTurn() {
+        // Does not wait for the disk. If a crash loses a claim, the delivery is handed over again, which is allowed.
+        jdbc.sql("set local synchronous_commit = off").update();
         return jdbc.sql("select pg_try_advisory_xact_lock(:turn)")
                 .param("turn", TURN)
                 .query(Boolean.class)
@@ -78,6 +83,10 @@ class DeliveryStore {
     /**
      * Takes deliveries that are due, also those whose lease has ended. Tenants take turns, and the endpoints of a tenant
      * as well, so nobody waits behind the queue of somebody else (docs/adr/0008).
+     *
+     * <p>The tables grow faster than the statistics of the planner, and a wrong guess once made it combine every message
+     * of a tenant with every delivery. So rows are looked up one by one ({@code lateral} with {@code offset 0} or a lock,
+     * and {@code any (array(...))}), which leaves it no choice.
      */
     List<Claimed> claim(int most, int perEndpoint, int perTenant, Duration lease) {
         return jdbc.sql(LANES + """
@@ -103,23 +112,34 @@ class DeliveryStore {
                             select id, next_attempt_at, tenant_id,
                                    row_number() over (partition by tenant_id order by turn, next_attempt_at, id) as turn
                               from ready),
-                        due as (
-                            select d.tenant_id, d.id from fair join delivery d on d.id = fair.id
+                        chosen as (
+                            select fair.id from fair
                              where fair.turn <= :perTenant
                                    - (select sum(place.busy) from place where place.tenant_id = fair.tenant_id)
-                               and d.next_attempt_at <= now()
-                             order by fair.turn, fair.next_attempt_at limit :most for update of d skip locked)
-                        update delivery d
-                           set state = 'SENDING', claim = d.claim + 1, next_attempt_at = now() + :lease * interval '1 ms'
-                          from due, endpoint e, message m
-                         where d.tenant_id = due.tenant_id and d.id = due.id
-                           and e.tenant_id = d.tenant_id and e.id = d.endpoint_id and e.deleted_at is null
-                           and m.tenant_id = d.tenant_id and m.id = d.message_id
-                        returning d.id, d.claim, d.message_id, e.url, m.body, d.next_attempt_at,
-                                  array(select s.id || ' ' || encode(s.sealed, 'base64') from signing_secret s
-                                         where s.tenant_id = d.tenant_id and s.endpoint_id = d.endpoint_id
-                                           and (s.expires_at is null or s.expires_at > now())
-                                         order by s.id desc) as secrets
+                             order by fair.turn, fair.next_attempt_at limit :most),
+                        due as (
+                            select one.tenant_id, one.id from chosen cross join lateral (
+                                   select d.tenant_id, d.id from delivery d
+                                    where d.id = chosen.id and d.next_attempt_at <= now()
+                                      for update skip locked) one),
+                        claimed as (
+                            update delivery d
+                               set state = 'SENDING', claim = d.claim + 1,
+                                   next_attempt_at = now() + :lease * interval '1 ms'
+                             where d.id = any (array(select due.id from due))
+                            returning d.tenant_id, d.id, d.claim, d.message_id, d.endpoint_id, d.next_attempt_at)
+                        select c.id, c.claim, c.message_id, e.url, m.body, m.trace, c.next_attempt_at,
+                               array(select s.id || ' ' || encode(s.sealed, 'base64') from signing_secret s
+                                      where s.tenant_id = c.tenant_id and s.endpoint_id = c.endpoint_id
+                                        and (s.expires_at is null or s.expires_at > now())
+                                      order by s.id desc) as secrets
+                          from claimed c
+                         cross join lateral (
+                               select url from endpoint
+                                where tenant_id = c.tenant_id and id = c.endpoint_id offset 0) e
+                         cross join lateral (
+                               select body, trace from message
+                                where tenant_id = c.tenant_id and id = c.message_id offset 0) m
                         """)
                 .param("most", most)
                 .param("perEndpoint", perEndpoint)
@@ -131,6 +151,7 @@ class DeliveryStore {
                         rs.getString("message_id"),
                         rs.getString("url"),
                         rs.getString("body"),
+                        rs.getString("trace"),
                         rs.getObject("next_attempt_at", OffsetDateTime.class),
                         sealed((String[]) rs.getArray("secrets").getArray())))
                 .list();
@@ -182,7 +203,7 @@ class DeliveryStore {
     /** Locks a delivery until the transaction ends. */
     Optional<Open> lock(String id) {
         return jdbc.sql(
-                        "select tenant_id, endpoint_id, state, claim, attempts, tries, replay_after from delivery where id = :id for update")
+                        "select tenant_id, endpoint_id, state, claim, attempts, tries, replay_after, created_at from delivery where id = :id for update")
                 .param("id", id)
                 .query((rs, _) -> new Open(
                         rs.getLong("tenant_id"),
@@ -191,7 +212,8 @@ class DeliveryStore {
                         rs.getInt("claim"),
                         rs.getInt("attempts"),
                         rs.getInt("tries"),
-                        rs.getObject("replay_after", Integer.class)))
+                        rs.getObject("replay_after", Integer.class),
+                        rs.getObject("created_at", OffsetDateTime.class).toInstant()))
                 .optional();
     }
 
@@ -216,12 +238,17 @@ class DeliveryStore {
                                 outcome.failure() == null
                                         ? null
                                         : outcome.failure().name())
-                        .param("excerpt", outcome.excerpt())
+                        .param("excerpt", storable(outcome.excerpt()))
                         .param("bytes", outcome.bytes())
                         .param("replay", delivery.isReplay(outcome.claim()))
                         .param("headers", headers)
                         .update()
                 == 1;
+    }
+
+    /** An endpoint can answer with anything, and PostgreSQL has no text with a null character. */
+    static String storable(String text) {
+        return text.replace('\0', '\uFFFD');
     }
 
     void count(String id, boolean replay) {

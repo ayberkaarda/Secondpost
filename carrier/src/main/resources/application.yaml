@@ -8,8 +8,11 @@ spring:
     addresses: ${SECONDPOST_RABBIT:amqp://guest:guest@localhost:5672}
     connection-timeout: 3s
     publisher-confirm-type: correlated
+    template:
+      observation-enabled: true
     listener:
       simple:
+        observation-enabled: true
         # Jobs at the same time in this process.
         prefetch: ${SECONDPOST_CARRIER_PARALLEL:2000}
 
@@ -35,3 +38,35 @@ management:
     health:
       probes:
         enabled: true
+  metrics:
+    distribution:
+      percentiles-histogram:
+        secondpost.request: true
+  observations:
+    enable:
+      # Several of them every second, and most find nothing to do.
+      tasks.scheduled: false
+      # Traces of their own that say nothing but that there are filters.
+      spring.security: false
+      # Only health checks and Prometheus come here.
+      http.server.requests: false
+  tracing:
+    sampling:
+      probability: ${SECONDPOST_TRACE_SAMPLING:1.0}
+    export:
+      enabled: ${SECONDPOST_TELEMETRY:false}
+  otlp:
+    metrics:
+      export:
+        enabled: ${SECONDPOST_TELEMETRY:false}
+        url: ${SECONDPOST_OTLP:http://localhost:4318}/v1/metrics
+        step: 15s
+  opentelemetry:
+    resource-attributes:
+      service.name: secondpost-carrier
+      # Without it the numbers of several instances overwrite each other. In a container this is its ID.
+      service.instance.id: ${SECONDPOST_INSTANCE:${HOSTNAME:local}}
+    tracing:
+      export:
+        otlp:
+          endpoint: ${SECONDPOST_OTLP:http://localhost:4318}/v1/traces

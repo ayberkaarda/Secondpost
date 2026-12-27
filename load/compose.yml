@@ -1,0 +1,22 @@
+# On top of docker-compose.yml, for the scripts in this folder: k6, and a service without rate limits for its one tenant.
+services:
+  server:
+    environment:
+      SECONDPOST_MESSAGES_PER_SECOND: 1000000
+      SECONDPOST_MESSAGES_BURST: 1000000
+      # The run "without protection" in isolation.sh changes these.
+      SECONDPOST_PER_ENDPOINT: ${PER_ENDPOINT:-20}
+      SECONDPOST_PER_TENANT: ${PER_TENANT:-200}
+      SECONDPOST_BREAK_AFTER: ${BREAK_AFTER:-5}
+      # So that failures.sh does not have to wait for hours.
+      SECONDPOST_RETRIES: ${RETRIES:-1m,3m,8m,30m,75m,260m}
+
+  k6:
+    image: grafana/k6:2.4.0
+    profiles: [load]
+    networks: [outside]
+    environment:
+      API: http://server:8080
+      KEY: ${SECONDPOST_ADMIN_KEY:-demo-admin-key-change-me-0123456789}
+    volumes:
+      - ./load:/load:ro

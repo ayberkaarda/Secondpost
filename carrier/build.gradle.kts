@@ -7,6 +7,7 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
     implementation("org.springframework.boot:spring-boot-starter-actuator")
     implementation("org.springframework.boot:spring-boot-starter-rabbitmq")
+    implementation("org.springframework.boot:spring-boot-starter-opentelemetry")
     implementation("org.apache.httpcomponents.client5:httpclient5")
     runtimeOnly("io.micrometer:micrometer-registry-prometheus")
 
