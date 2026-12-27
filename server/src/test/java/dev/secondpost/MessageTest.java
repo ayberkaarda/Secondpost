@@ -78,7 +78,8 @@ class MessageTest {
         awaitState(client, message, "FAILED");
         JsonNode delivery = client.delivery(message);
         assertThat(delivery.path("nextAttemptAt").isNull()).isTrue();
-        JsonNode attempt = delivery.at("/attempts/0");
+        assertThat(delivery.path("attempts").asInt()).isEqualTo(3);
+        JsonNode attempt = client.attempts(message).get(0);
         assertThat(attempt.path("status").asInt()).isEqualTo(500);
         assertThat(attempt.path("failure").isNull()).isTrue();
         assertThat(attempt.path("excerpt").asString()).isEqualTo("answer 500");
@@ -89,7 +90,7 @@ class MessageTest {
                         job.delivery(), job.claim(), Instant.now(), 15_000, 0, Outcome.Failure.TIMEOUT, "", 0));
         String silent = client.message("order.paid");
         awaitState(client, silent, "FAILED");
-        JsonNode none = client.delivery(silent).at("/attempts/0");
+        JsonNode none = client.attempts(silent).get(0);
         assertThat(none.path("status").isNull()).isTrue();
         assertThat(none.path("failure").asString()).isEqualTo("TIMEOUT");
     }

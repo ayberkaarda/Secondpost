@@ -43,7 +43,7 @@ class DispatchTest {
         String message = client.message("order.paid");
         await().until(() -> state(client, message).equals("DELIVERED"));
         assertThat(carrier.jobs(url)).extracting(Job::claim).containsExactly(1, 2, 3);
-        assertThat(client.delivery(message).path("attempts")).hasSize(1);
+        assertThat(client.attempts(message)).hasSize(1);
     }
 
     @Test
@@ -58,7 +58,7 @@ class DispatchTest {
         // The second one has it now, so a failure of the first one changes nothing.
         carrier.report(FakeCarrier.status(first, 500));
         carrier.report(FakeCarrier.status(first, 500));
-        await().until(() -> client.delivery(message).path("attempts").size() == 1);
+        await().until(() -> client.attempts(message).size() == 1);
         assertThat(state(client, message)).isNotEqualTo("FAILED");
         Job second = carrier.jobs(url).get(1);
         carrier.report(FakeCarrier.status(second, 200));
@@ -70,7 +70,7 @@ class DispatchTest {
         await().until(() -> carrier.jobs(url).stream()
                 .anyMatch(job -> next.equals(job.headers().get("Webhook-Id"))));
         assertThat(state(client, message)).isEqualTo("DELIVERED");
-        assertThat(client.delivery(message).path("attempts").size()).isGreaterThanOrEqualTo(2);
+        assertThat(client.attempts(message).size()).isGreaterThanOrEqualTo(2);
     }
 
     @Test

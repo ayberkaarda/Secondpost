@@ -136,6 +136,14 @@ public class Api {
             }
             return deliveries.get(0);
         }
+
+        /** The attempts of the only delivery of a message. */
+        public JsonNode attempts(String message) {
+            return get("/v1/deliveries/" + delivery(message).path("id").asString())
+                    .expect(200)
+                    .body()
+                    .path("attempts");
+        }
     }
 
     public static Map<String, Object> endpointBody(String url, String... types) {
