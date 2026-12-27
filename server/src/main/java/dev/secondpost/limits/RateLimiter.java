@@ -6,11 +6,17 @@ import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import jakarta.annotation.PreDestroy;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
@@ -40,7 +46,10 @@ class RateLimiter {
             return 0
             """, Long.class);
 
+    private static final long PATIENCE_MILLIS = 200;
+
     private final StringRedisTemplate redis;
+    private final ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor();
     private final Counter skipped;
 
     /** After some failures nobody waits for Redis any more, except for a request every few seconds. */
@@ -66,15 +75,39 @@ class RateLimiter {
     /** How long this request has to wait. Zero if it may go on. */
     Duration take(long tenant, String what, Rate rate) {
         try {
-            Long wait = breaker.executeSupplier(() -> redis.execute(
-                    TAKE,
-                    List.of("secondpost:rate:%s:%d".formatted(what, tenant)),
-                    Integer.toString(rate.perSecond()),
-                    Integer.toString(rate.burst())));
-            return Duration.ofMillis(wait == null ? 0 : wait);
-        } catch (CallNotPermittedException | DataAccessException e) {
-            skipped.increment();
-            return Duration.ZERO;
+            return Duration.ofMillis(breaker.executeCallable(() -> ask(tenant, what, rate)));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (CallNotPermittedException | TimeoutException | ExecutionException e) {
+            // Nobody has counted, so nobody can refuse.
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
         }
+        skipped.increment();
+        return Duration.ZERO;
+    }
+
+    /**
+     * Waits in another thread. While there is no connection, the client lets everybody try to connect one after the
+     * other, and its own timeouts only begin when it is their turn.
+     */
+    private long ask(long tenant, String what, Rate rate)
+            throws InterruptedException, ExecutionException, TimeoutException {
+        Future<Long> answer = threads.submit(() -> redis.execute(
+                TAKE,
+                List.of("secondpost:rate:%s:%d".formatted(what, tenant)),
+                Integer.toString(rate.perSecond()),
+                Integer.toString(rate.burst())));
+        try {
+            Long wait = answer.get(PATIENCE_MILLIS, TimeUnit.MILLISECONDS);
+            return wait == null ? 0 : wait;
+        } finally {
+            answer.cancel(true);
+        }
+    }
+
+    @PreDestroy
+    void close() {
+        threads.shutdownNow();
     }
 }

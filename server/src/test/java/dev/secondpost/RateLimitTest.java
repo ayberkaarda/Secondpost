@@ -4,6 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import dev.secondpost.Api.Client;
 import dev.secondpost.Api.Response;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
@@ -11,7 +15,11 @@ import java.util.stream.IntStream;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpMethod;
+import org.springframework.test.context.DynamicPropertyRegistrar;
 import org.springframework.test.context.TestPropertySource;
 
 class RateLimitTest {
@@ -50,6 +58,45 @@ class RateLimitTest {
             Client other = api.tenant();
             other.type("order.paid");
             message(other).expect(202);
+        }
+    }
+
+    /**
+     * Something takes the connection and never says a word. Requests that wait for each other would need a minute.
+     */
+    @Nested
+    @IntegrationTest
+    @Import(WithSilentRedis.Silence.class)
+    @TestPropertySource(properties = "spring.data.redis.url=${test.silence}")
+    class WithSilentRedis {
+
+        @TestConfiguration(proxyBeanMethods = false)
+        static class Silence {
+
+            @Bean(destroyMethod = "close")
+            ServerSocket silence() throws IOException {
+                return new ServerSocket(0, 1_000, InetAddress.getLoopbackAddress());
+            }
+
+            @Bean
+            DynamicPropertyRegistrar silentRedis(ServerSocket silence) {
+                return registry -> registry.add("test.silence", () -> "redis://127.0.0.1:" + silence.getLocalPort());
+            }
+        }
+
+        @Autowired
+        Api api;
+
+        @Test
+        void nobodyWaitsLong() throws Exception {
+            Client client = api.tenant();
+            client.type("order.paid");
+            long begin = System.nanoTime();
+            List<Response> responses = Parallel.run(IntStream.range(0, 200)
+                    .<Callable<Response>>mapToObj(_ -> () -> message(client))
+                    .toList());
+            assertThat(responses).extracting(Response::status).containsOnly(202);
+            assertThat(Duration.ofNanos(System.nanoTime() - begin)).isLessThan(Duration.ofSeconds(10));
         }
     }
 
