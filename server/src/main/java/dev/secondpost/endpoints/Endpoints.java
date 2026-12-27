@@ -2,6 +2,8 @@ package dev.secondpost.endpoints;
 
 import dev.secondpost.domain.EndpointUrl;
 import dev.secondpost.domain.Ids;
+import dev.secondpost.domain.PublicAddress;
+import dev.secondpost.domain.SigningSecret;
 import dev.secondpost.tenants.Tenancy;
 import dev.secondpost.web.ApiException;
 import java.sql.ResultSet;
@@ -34,15 +36,20 @@ class Endpoints {
     private final JdbcClient jdbc;
     private final Clock clock;
     private final EndpointProperties properties;
+    private final Secrets secrets;
 
-    Endpoints(Tenancy tenancy, JdbcClient jdbc, Clock clock, EndpointProperties properties) {
+    Endpoints(Tenancy tenancy, JdbcClient jdbc, Clock clock, EndpointProperties properties, Secrets secrets) {
         this.tenancy = tenancy;
         this.jdbc = jdbc;
         this.clock = clock;
         this.properties = properties;
+        this.secrets = secrets;
     }
 
-    Endpoint create(long tenant, String url, String description, Set<String> types) {
+    /** @param secret signs the requests, and is shown only now */
+    record Created(Endpoint endpoint, SigningSecret secret) {}
+
+    Created create(long tenant, String url, String description, Set<String> types) {
         String address = checked(url);
         return tenancy.write(tenant, () -> {
             tenancy.lock(tenant);
@@ -58,7 +65,8 @@ class Endpoints {
                     .param("description", description)
                     .update();
             subscribe(tenant, id, types);
-            return find(tenant, id);
+            SigningSecret secret = secrets.add(tenant, id);
+            return new Created(find(tenant, id), secret);
         });
     }
 
@@ -121,6 +129,13 @@ class Endpoints {
             EndpointUrl address = EndpointUrl.parse(url);
             if (!address.isEncrypted() && !properties.allowHttp()) {
                 throw new IllegalArgumentException("must begin with https://");
+            }
+            // A name can change its address at any time, so names are checked by the carrier for each request.
+            // An address that is written as numbers can be refused now.
+            if (address.literal()
+                    .filter(literal -> !PublicAddress.isPublic(literal))
+                    .isPresent()) {
+                throw new IllegalArgumentException("must be on the internet");
             }
             return address.toString();
         } catch (IllegalArgumentException e) {
