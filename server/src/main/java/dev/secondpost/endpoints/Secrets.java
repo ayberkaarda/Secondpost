@@ -54,7 +54,7 @@ class Secrets {
                 .param("tenant", tenant)
                 .param("endpoint", endpoint)
                 .param("id", id)
-                .param("sealed", vault.seal(secret, id))
+                .param("sealed", vault.seal(secret, endpoint + "/" + id))
                 .param("hint", secret.hint())
                 .update();
         return secret;
@@ -87,8 +87,9 @@ class Secrets {
                         "The secret before the last one still signs. Wait until it has expired, or stop all old ones"
                                 + " with an overlap of 0.");
             }
+            // Not now(), which is when the transaction began: it may have waited for another rotation since.
             jdbc.sql("""
-                            update signing_secret set expires_at = now() + :overlap * interval '1 ms'
+                            update signing_secret set expires_at = clock_timestamp() + :overlap * interval '1 ms'
                              where tenant_id = :tenant and endpoint_id = :endpoint
                                and (expires_at is null or expires_at > now())
                             """)

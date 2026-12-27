@@ -8,6 +8,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -42,6 +43,7 @@ class Dispatcher {
     private static final int SWEEP = 1_000;
     private static final long CONFIRM_MILLIS = 5_000;
     private static final Duration PAUSE = Duration.ofSeconds(1);
+    private static final Duration UNSIGNED_PAUSE = Duration.ofMinutes(1);
 
     private final DeliveryStore store;
     private final RabbitTemplate rabbit;
@@ -124,17 +126,27 @@ class Dispatcher {
         if (claimed == null || claimed.isEmpty()) {
             return 0;
         }
+        List<Message> messages = new ArrayList<>();
+        for (Claimed delivery : claimed) {
+            try {
+                messages.add(message(delivery));
+            } catch (IllegalStateException e) {
+                // Only the deliveries of this endpoint wait for somebody to repair it.
+                LOG.error("Delivery {} cannot be signed, will try again", delivery.id(), e);
+                store.release(delivery, UNSIGNED_PAUSE);
+            }
+        }
         Timer.Sample time = Timer.start();
         try {
             rabbit.invoke(channel -> {
-                for (Claimed delivery : claimed) {
-                    channel.send(Job.QUEUE, message(delivery));
+                for (Message message : messages) {
+                    channel.send(Job.QUEUE, message);
                 }
                 channel.waitForConfirmsOrDie(CONFIRM_MILLIS);
                 return null;
             });
             time.stop(handover);
-            handedOver.increment(claimed.size());
+            handedOver.increment(messages.size());
             return claimed.size();
         } catch (AmqpException e) {
             LOG.warn("The broker did not take {} deliveries, will try again: {}", claimed.size(), e.getMessage());
@@ -147,7 +159,7 @@ class Dispatcher {
     private Message message(Claimed delivery) {
         long timestamp = clock.instant().getEpochSecond();
         String signatures = delivery.secrets().stream()
-                .map(secret -> vault.open(Base64.getMimeDecoder().decode(secret.base64()), secret.id()))
+                .map(secret -> vault.open(Base64.getMimeDecoder().decode(secret.base64()), secret.place()))
                 .map(secret -> secret.sign(delivery.message(), timestamp, delivery.body()))
                 .collect(Collectors.joining(" "));
         Job job = new Job(

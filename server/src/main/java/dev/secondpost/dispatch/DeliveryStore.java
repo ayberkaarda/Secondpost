@@ -28,8 +28,8 @@ class DeliveryStore {
             OffsetDateTime until,
             List<Sealed> secrets) {}
 
-    /** @param id the ID of the secret, to which the vault has tied it */
-    record Sealed(String id, String base64) {}
+    /** @param place the endpoint and the ID of the secret, to which the vault has tied it */
+    record Sealed(String place, String base64) {}
 
     /** A delivery that an outcome is about. */
     record Open(
@@ -146,7 +146,7 @@ class DeliveryStore {
                              where d.id = any (array(select due.id from due))
                             returning d.tenant_id, d.id, d.claim, d.message_id, d.endpoint_id, d.next_attempt_at)
                         select c.id, c.claim, c.message_id, e.url, m.body, m.trace, c.next_attempt_at,
-                               array(select s.id || ' ' || encode(s.sealed, 'base64') from signing_secret s
+                               array(select s.endpoint_id || '/' || s.id || ' ' || encode(s.sealed, 'base64') from signing_secret s
                                       where s.tenant_id = c.tenant_id and s.endpoint_id = c.endpoint_id
                                         and (s.expires_at is null or s.expires_at > now())
                                       order by s.id desc) as secrets

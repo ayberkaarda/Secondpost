@@ -8,16 +8,24 @@ import dev.secondpost.Api.Response;
 import dev.secondpost.domain.Job;
 import dev.secondpost.domain.SigningSecret;
 import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpMethod;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import tools.jackson.databind.JsonNode;
 
 @IntegrationTest
@@ -110,6 +118,59 @@ class SecretTest {
         assertThat(responses).extracting(Response::status).containsOnly(201);
         assertThat(client.get("/v1/endpoints/" + endpoint + "/secrets").body().path("items"))
                 .hasSize(1);
+    }
+
+    /** Not even with a row that somebody moved in the database. And only that endpoint has to wait. */
+    @Test
+    void aSecretBelongsToItsEndpoint() {
+        Client client = api.tenant();
+        String victim = client.endpoint("order.paid", url());
+        String wrong = url();
+        String thief = client.endpoint("order.paid", wrong);
+        JdbcClient database = Infrastructure.admin();
+        database.sql("delete from signing_secret where endpoint_id = :id")
+                .param("id", thief)
+                .update();
+        database.sql("update signing_secret set endpoint_id = :to where endpoint_id = :from")
+                .param("to", thief)
+                .param("from", victim)
+                .update();
+        String url = url();
+        client.endpoint("order.paid", url);
+        next(client, url);
+        next(client, url);
+        assertThat(carrier.jobs(wrong)).isEmpty();
+    }
+
+    /** The time that a rotation waits for another one is not taken from the overlap. */
+    @Test
+    void theOverlapBeginsWhenTheSecretChanges() throws Exception {
+        Client client = api.tenant();
+        String endpoint = client.endpoint("order.paid", url());
+        Instant free;
+        try (ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor();
+                Connection other = Infrastructure.connection();
+                PreparedStatement lock =
+                        other.prepareStatement("select 1 from endpoint where id = ? for no key update")) {
+            other.setAutoCommit(false);
+            lock.setString(1, endpoint);
+            lock.execute();
+            Future<Response> rotation = threads.submit(() -> rotate(client, endpoint, 1));
+            Thread.sleep(700);
+            assertThat(rotation.isDone()).isFalse();
+            free = Infrastructure.admin()
+                    .sql("select clock_timestamp()")
+                    .query(OffsetDateTime.class)
+                    .single()
+                    .toInstant();
+            other.rollback();
+            rotation.get(10, TimeUnit.SECONDS).expect(201);
+        }
+        String end = client.get("/v1/endpoints/" + endpoint + "/secrets")
+                .body()
+                .at("/items/1/expiresAt")
+                .asString();
+        assertThat(Instant.parse(end)).isAfterOrEqualTo(free.plusSeconds(3_600));
     }
 
     @Test
