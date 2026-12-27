@@ -11,7 +11,7 @@ spring:
     listener:
       simple:
         # Jobs at the same time in this process.
-        prefetch: ${SECONDPOST_CARRIER_PARALLEL:500}
+        prefetch: ${SECONDPOST_CARRIER_PARALLEL:2000}
 
 secondpost:
   carrier:
