@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useMutation, useQueryClient } from '@tanstack/vue-query';
-import { answer, api, type Endpoint } from '../api/client';
+import { computed } from 'vue';
+import { answer, api, type Endpoint, NoAnswer } from '../api/client';
 import { useRole } from '../api/queries';
 import Said from '../ui/Said.vue';
 
@@ -11,8 +12,13 @@ const client = useQueryClient();
 const enable = useMutation({
     mutationFn: () =>
         answer(api.POST('/v1/endpoints/{id}/enable', { params: { path: { id: endpoint.id } } })),
-    onSuccess: () => client.invalidateQueries(),
+    onSettled: () => client.invalidateQueries(),
 });
+const problem = computed(() =>
+    enable.error.value instanceof NoAnswer
+        ? 'No answer arrived, so nobody knows whether it is enabled. If it is, this page changes by itself.'
+        : enable.error.value?.message,
+);
 </script>
 
 <template>
@@ -21,7 +27,7 @@ const enable = useMutation({
             Enable the endpoint
         </button>
         <p class="quiet small">New events go out again. What has failed stays failed until you replay it.</p>
-        <Said v-if="enable.error.value" sign="failed" role="alert">{{ enable.error.value.message }}</Said>
+        <Said v-if="problem" sign="failed" role="alert">{{ problem }}</Said>
     </div>
 </template>
 

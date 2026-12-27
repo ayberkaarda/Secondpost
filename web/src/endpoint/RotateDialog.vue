@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useMutation, useQueryClient } from '@tanstack/vue-query';
 import { computed, ref, useTemplateRef } from 'vue';
-import { answer, api, type Endpoint, type Secret } from '../api/client';
+import { answer, api, type Endpoint, NoAnswer, type Secret } from '../api/client';
 import { now } from '../api/connection';
 import { hint } from '../delivery/attempts';
 import { clock, clockNear, day, HOUR } from '../time';
@@ -29,6 +29,8 @@ const dialog = useTemplateRef('dialog');
 const client = useQueryClient();
 // The secret is only in here. It is gone when the dialog is closed.
 const secret = ref('');
+const isLost = ref(false);
+const newestBefore = ref<string>();
 const rotate = useMutation({
     mutationFn: () =>
         answer(
@@ -37,11 +39,22 @@ const rotate = useMutation({
                 body: { overlapHours: Number(hours.value) },
             }),
         ),
-    onSuccess: (created) => {
-        secret.value = created.secret;
-        return client.invalidateQueries({ queryKey: ['secrets'] });
+    onMutate: () => {
+        if (!isLost.value) newestBefore.value = secrets[0]?.id;
     },
+    onSuccess: (created) => (secret.value = created.secret),
+    onError: (error) => {
+        if (error instanceof NoAnswer) isLost.value = true;
+    },
+    onSettled: () => client.invalidateQueries({ queryKey: ['secrets'] }),
     gcTime: 0,
+});
+/** After a lost answer the list of secrets says whether there is a new one. */
+const problem = computed(() => {
+    if (!isLost.value) return rotate.error.value?.message;
+    return secrets[0]?.id === newestBefore.value
+        ? 'No answer arrived. As far as we know there is no new secret.'
+        : 'A new secret is in use, but the answer with it was lost, so nobody has seen it. Rotate again to get another one.';
 });
 </script>
 
@@ -80,9 +93,7 @@ const rotate = useMutation({
             <Said v-if="hours === '0'" sign="failed" class="note">
                 {{ name }} refuses every request until it knows the new secret.
             </Said>
-            <Said v-if="rotate.error.value" sign="failed" class="note" role="alert">{{
-                rotate.error.value.message
-            }}</Said>
+            <Said v-if="problem" sign="failed" class="note" role="alert">{{ problem }}</Said>
             <div class="actions">
                 <button type="button" class="button plain" autofocus @click="dialog?.close()">Cancel</button>
                 <button

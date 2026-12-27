@@ -2,7 +2,7 @@ import { screen, waitFor, within } from '@testing-library/vue';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { key } from '../session';
-import { activity, delivery, failing, hour, NOW } from '../test/samples';
+import { activity, attempt, delivery, failing, hour, NOW } from '../test/samples';
 import { type Answer, fakeService, openConsole } from '../test/service';
 
 const me = (role: string) => ({
@@ -136,5 +136,103 @@ describe('replaying a range', () => {
     const dialog = within(await screen.findByRole('dialog', { name: 'Replay 33 deliveries?' }));
     await userEvent.click(dialog.getByRole('button', { name: 'Replay 33 deliveries' }));
     expect(await dialog.findByText('Too many requests. Try again in 3 s.')).toBeVisible();
+  });
+});
+
+describe('an answer that got lost', () => {
+  const id = delivery().id;
+  const replay = `POST /v1/deliveries/${id}/replay`;
+  const before = [attempt(7, '2026-12-14T14:13:57Z')];
+  const detail = (state: 'FAILED' | 'QUEUED' | 'DELIVERED', attempts = before): Answer => ({
+    body: { delivery: delivery({ state, attempts: attempts.at(-1)?.number ?? 0 }), attempts },
+  });
+  const service = (): Record<string, Answer> => ({
+    ...calm(),
+    [replay]: 'away',
+    [`GET /v1/deliveries/${id}`]: detail('FAILED'),
+    'GET /v1/endpoints/ep_warehouse/secrets': { body: { items: [] } },
+  });
+  const press = async () => {
+    await openConsole(`/deliveries/${id}`);
+    await userEvent.click(await screen.findByRole('button', { name: 'Replay this delivery' }));
+  };
+
+  it('does not say that nothing was replayed', async () => {
+    fakeService(service());
+    await press();
+    expect(await screen.findByText('No answer arrived.')).toBeVisible();
+    expect(screen.getByText(/^Nobody knows whether/, { exact: false })).toBeVisible();
+    expect(screen.queryByText('Not replayed.')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Replay it again' })).toBeEnabled();
+  });
+
+  it('gives way to what the delivery says', async () => {
+    const answers = service();
+    fakeService({
+      ...answers,
+      [replay]: () => {
+        answers['detail'] = detail('DELIVERED', [
+          ...before,
+          attempt(8, '2026-12-14T14:32:00Z', { status: 200 }),
+        ]);
+        return 'away';
+      },
+      [`GET /v1/deliveries/${id}`]: () => answers['detail'] ?? detail('FAILED'),
+    });
+    await press();
+    expect(await screen.findByText(/ arrived\.$/)).toBeVisible();
+    expect(screen.queryByText('No answer arrived.')).toBeNull();
+  });
+
+  it('makes a conflict at the second try good news', async () => {
+    const answers = service();
+    fakeService({
+      ...answers,
+      [replay]: () => answers['replay'] ?? 'away',
+      [`GET /v1/deliveries/${id}`]: () => answers['detail'] ?? detail('FAILED'),
+    });
+    await press();
+    await screen.findByText('No answer arrived.');
+    answers['replay'] = problem(409, 'still_open', 'This delivery is not done.');
+    answers['detail'] = detail('QUEUED');
+    await userEvent.click(screen.getByRole('button', { name: 'Replay it again' }));
+    expect(await screen.findByText(/ is queued\.$/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Replay queued' })).toBeDisabled();
+  });
+
+  it('keeps the dialog of a range open and says so', async () => {
+    fakeService({
+      ...calm(),
+      'GET /v1/endpoints/ep_warehouse/replay': { body: { failed: 33 } },
+      'POST /v1/endpoints/ep_warehouse/replay': 'away',
+    });
+    await openConsole();
+    await userEvent.click(await screen.findByRole('button', { name: 'Replay a time range' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Replay 33 deliveries?' }));
+    await userEvent.click(dialog.getByRole('button', { name: 'Replay 33 deliveries' }));
+    expect(await dialog.findByText(/^No answer arrived, so nobody knows/)).toBeVisible();
+  });
+
+  it('tells of a new secret that nobody has seen', async () => {
+    const secret = (name: string) => ({
+      id: name,
+      hint: name,
+      createdAt: '2026-12-01T00:00:00Z',
+      expiresAt: null,
+    });
+    let items = [secret('old')];
+    fakeService({
+      ...calm(),
+      'GET /v1/endpoints/ep_warehouse/secrets': () => ({ body: { items } }),
+      'POST /v1/endpoints/ep_warehouse/secrets/rotate': () => {
+        items = [secret('new'), { ...secret('old'), expiresAt: null }];
+        return 'away';
+      },
+    });
+    await openConsole('/endpoints/ep_warehouse');
+    await userEvent.click(await screen.findByRole('button', { name: 'Rotate the secret' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'Rotate the secret?' }));
+    await userEvent.click(dialog.getByRole('button', { name: 'Rotate the secret' }));
+    expect(await dialog.findByText(/^A new secret is in use, but the answer with it was lost/)).toBeVisible();
   });
 });

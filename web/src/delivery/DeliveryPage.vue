@@ -155,7 +155,7 @@ const canReplay = computed(
                             class="button replay"
                             :class="{ plain: delivery.state === 'DELIVERED' }"
                             :disabled="isWaiting"
-                            @click="replayOne(delivery.id)"
+                            @click="replayOne(delivery)"
                         >
                             {{
                                 isWaiting

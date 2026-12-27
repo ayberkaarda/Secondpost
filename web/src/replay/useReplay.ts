@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query';
 import { computed, ref, watch } from 'vue';
-import { answer, api, type Delivery, type Endpoint } from '../api/client';
+import { answer, api, type Delivery, type Endpoint, NoAnswer } from '../api/client';
 import { fetchDeliveries, isMoving, useDelivery } from '../api/queries';
 import { clockNear, SECOND } from '../time';
 import { now } from '../api/connection';
@@ -35,13 +35,26 @@ export function useReplay(endpoint: () => Pick<Endpoint, 'id' | 'health'> | unde
   const one = ref<(Pick<Delivery, 'id' | 'messageId' | 'attempts'> & { disableAt: string | null }) | null>(
     null,
   );
+  /** No answer to the request arrived, so the delivery may be replayed all the same. */
+  const isLost = ref(false);
   const send = useMutation({
-    mutationFn: (id: string) => answer(api.POST('/v1/deliveries/{id}/replay', { params: { path: { id } } })),
-    onMutate: () => (latest.value = 'one'),
-    onSuccess: ({ id, messageId, attempts }: Delivery) => {
+    mutationFn: ({ id }: Delivery) =>
+      answer(api.POST('/v1/deliveries/{id}/replay', { params: { path: { id } } })),
+    onMutate: ({ id, messageId, attempts }) => {
+      latest.value = 'one';
+      // A second try after a lost answer still waits for what the first one may have caused.
+      if (isLost.value && one.value?.id === id && !attempt.value) return;
+      isLost.value = false;
       one.value = { id, messageId, attempts, disableAt: endpoint()?.health.disableAt ?? null };
-      return client.invalidateQueries();
     },
+    onSuccess: ({ attempts }) => {
+      isLost.value = false;
+      if (one.value) one.value.attempts = attempts;
+    },
+    onError: (error) => {
+      if (error instanceof NoAnswer) isLost.value = true;
+    },
+    onSettled: () => client.invalidateQueries(),
   });
   const { data: detail } = useDelivery(() => one.value?.id ?? null);
   const attempt = computed(() => {
@@ -53,6 +66,13 @@ export function useReplay(endpoint: () => Pick<Endpoint, 'id' | 'health'> | unde
       ? last
       : null;
   });
+
+  const isOpen = computed(() => {
+    const state = detail.value?.delivery.state;
+    return state !== undefined && (isMoving(state) || state === 'HELD');
+  });
+  /** After a lost answer the delivery itself says whether the service has got the request. */
+  const isRefused = computed(() => send.error.value !== null && !(isLost.value && isOpen.value));
 
   // A range. What is not open any more has arrived or failed again.
   const range = ref<RangeReplay | null>(null);
@@ -99,9 +119,15 @@ export function useReplay(endpoint: () => Pick<Endpoint, 'id' | 'health'> | unde
   );
 
   const newsOfOne = (): News => {
-    if (send.error.value) return { sign: 'failed', title: 'Not replayed.', text: send.error.value.message };
     const name = one.value ? shortId(one.value.messageId) : 'The delivery';
     if (!attempt.value) {
+      if (isRefused.value && isLost.value) {
+        const text = `Nobody knows whether ${name} was replayed. If it was, the result appears here.`;
+        return { sign: 'waiting', title: 'No answer arrived.', text };
+      }
+      if (isRefused.value) {
+        return { sign: 'failed', title: 'Not replayed.', text: send.error.value?.message ?? '' };
+      }
       return detail.value?.delivery.state === 'HELD'
         ? { sign: 'held', title: `${name} is held.`, text: 'It goes out once a probe succeeds.' }
         : { sign: 'waiting', title: `${name} is queued.`, text: 'The answer appears here.' };
@@ -133,8 +159,8 @@ export function useReplay(endpoint: () => Pick<Endpoint, 'id' | 'health'> | unde
   };
 
   return {
-    replayOne: (id: string) => {
-      if (!send.isPending.value) send.mutate(id);
+    replayOne: (delivery: Delivery) => {
+      if (!send.isPending.value) send.mutate(delivery);
     },
     followRange: (replay: RangeReplay) => {
       range.value = replay;
@@ -142,7 +168,7 @@ export function useReplay(endpoint: () => Pick<Endpoint, 'id' | 'health'> | unde
     },
     /** Whether the single delivery has no answer yet. */
     isWaiting: computed(
-      () => send.isPending.value || (one.value !== null && !attempt.value && !send.error.value),
+      () => send.isPending.value || (one.value !== null && !attempt.value && !isRefused.value),
     ),
     /** Whether the latest replay was one of a single delivery. */
     isOne: computed(() => latest.value === 'one'),

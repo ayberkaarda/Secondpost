@@ -54,7 +54,7 @@ const isOpen = ref(false);
 function onReplayOne() {
     if (!failed.value) return;
     emit('replayed');
-    replayOne(failed.value.id);
+    replayOne(failed.value);
 }
 
 function onReplayRange(replay: RangeReplay) {

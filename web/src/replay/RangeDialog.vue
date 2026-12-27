@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useMutation, useQueries, useQueryClient } from '@tanstack/vue-query';
 import { computed, ref, useTemplateRef } from 'vue';
-import { answer, api, type Endpoint } from '../api/client';
+import { answer, api, type Endpoint, NoAnswer } from '../api/client';
 import { now } from '../api/connection';
 import { clockNear } from '../time';
 import Choices from '../ui/Choices.vue';
@@ -84,7 +84,9 @@ const replay = useMutation({
         dialog.value?.close();
         void client.invalidateQueries();
     },
+    onError: () => client.invalidateQueries(),
 });
+const isLost = computed(() => replay.error.value instanceof NoAnswer);
 
 function confirm() {
     if (range.value && !replay.isPending.value) replay.mutate(instant(range.value.from));
@@ -107,7 +109,11 @@ function confirm() {
         <Said v-if="endpoint.state === 'UNREACHABLE'" sign="held" class="note">
             It does not answer. These replays are held until a probe succeeds.
         </Said>
-        <Said v-if="problem" sign="failed" class="note" role="alert">{{ problem.message }}</Said>
+        <Said v-if="isLost" sign="waiting" class="note" role="alert">
+            No answer arrived, so nobody knows whether they were replayed. They are counted again, without
+            those that are on their way. Look at the log before you replay more.
+        </Said>
+        <Said v-else-if="problem" sign="failed" class="note" role="alert">{{ problem.message }}</Said>
         <div class="actions">
             <button type="button" class="button plain" autofocus @click="dialog?.close()">Cancel</button>
             <button
