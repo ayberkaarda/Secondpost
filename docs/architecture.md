@@ -1,0 +1,108 @@
+# Architecture
+
+Secondpost sends the events of a company to the HTTP endpoints of its customers. This document says how it is built. The reasons for each decision are in [adr](adr).
+
+## What it promises
+
+1. **What was accepted is delivered at least once.** When the API answers 202, the event and one delivery for each subscribed endpoint are committed in PostgreSQL. They are sent until the endpoint takes them or the schedule of attempts ends, whatever crashes in between.
+2. **At least once is not once.** An endpoint can see a message again, for example when its answer was lost. The message ID stays the same, so receivers can skip what they know.
+3. **There is no order.** A message that is tried again arrives after younger ones.
+4. **Tenants do not see each other.** Every query runs under row-level security of PostgreSQL, so a forgotten condition finds nothing instead of everything.
+
+## Parts
+
+```mermaid
+flowchart LR
+    company([Company]) -- events --> server
+    subgraph secondpost [Secondpost]
+        server[server: API, schedule, results]
+        carrier[carrier: speaks to endpoints]
+        domain[domain: rules without a framework]
+        server --> domain
+        carrier --> domain
+    end
+    server --> postgres[(PostgreSQL)]
+    server -- jobs --> rabbit[(RabbitMQ)]
+    rabbit -- results --> server
+    rabbit -- jobs --> carrier
+    carrier -- results --> rabbit
+    carrier -- POST --> endpoints([Endpoints of customers])
+```
+
+| Module | What it is |
+| --- | --- |
+| `domain` | Rules, and the messages between the two programs. Compiles against the JDK alone |
+| `server` | The API, the schedule and the delivery log. Its packages have no cycles, which a test checks |
+| `carrier` | Sends requests to addresses that strangers chose. A process of its own, because it must not hold a password of the database or a signing secret ([ADR-0003](adr/0003-a-carrier-without-secrets.md)) |
+| `receiver` | A sample endpoint for demos and tests. Never needed in production |
+
+## Data
+
+```mermaid
+erDiagram
+    tenant ||--o{ api_key : has
+    tenant ||--o{ event_type : defines
+    tenant ||--o{ endpoint : has
+    endpoint ||--|{ subscription : "wants"
+    event_type ||--o{ subscription : "is wanted by"
+    event_type ||--o{ message : "is the kind of"
+    message ||--o{ delivery : "goes out as"
+    endpoint ||--o{ delivery : receives
+    delivery ||--o{ attempt : "was tried in"
+    message {
+        text id PK "also the Webhook-Id"
+        text idempotency_key "unique for the tenant"
+        text body "the exact bytes that are sent"
+    }
+    delivery {
+        text id PK
+        text state "QUEUED, SENDING, DELIVERED, FAILED or CANCELLED"
+        timestamptz next_attempt_at "also the end of the lease"
+        int claim "which handing over counts"
+    }
+```
+
+The service has two roles in the database, and neither owns the schema. The API uses one that sees only the rows of the tenant that the request belongs to. The schedule works for all tenants, so it uses another one, which can read endpoints and change deliveries but cannot read keys.
+
+## From an event to an endpoint
+
+```mermaid
+sequenceDiagram
+    participant C as Company
+    participant S as server
+    participant P as PostgreSQL
+    participant R as RabbitMQ
+    participant W as carrier
+    participant E as Endpoint
+    C->>S: POST /v1/messages
+    S->>P: message and one delivery per endpoint, one transaction
+    S-->>C: 202
+    S->>P: claim what is due, with a lease
+    S->>R: job
+    R->>W: job
+    W->>E: POST with Webhook-Id
+    E-->>W: 200
+    W->>R: result
+    R->>S: result
+    S->>P: attempt, DELIVERED
+```
+
+## When something fails
+
+| What | What happens |
+| --- | --- |
+| The server dies before it answers | The transaction was committed or not. With an idempotency key the company sends again and gets the same message |
+| The server dies between claim and job | The lease ends and the delivery is claimed again |
+| RabbitMQ is away or loses its data | Events are still accepted. Leases end, and everything is handed over again |
+| A carrier dies | RabbitMQ gives its unconfirmed jobs to another one. The endpoint may see them twice |
+| A result arrives twice or late | Each claim has a number and is recorded once. A late success still counts |
+| PostgreSQL is away | Nothing is accepted. The API says so with 503 |
+
+## Phases
+
+1. Tenants, keys, event types, endpoints, ingestion and basic delivery.
+2. Retries, delivery log and replay.
+3. Signatures, rotation of secrets and protection against hostile addresses.
+4. Limits for each endpoint, circuit breakers, fair turns, automatic disabling and rate limits.
+5. Observability, failure tests and the load test report.
+6. The console, a Vue application.
