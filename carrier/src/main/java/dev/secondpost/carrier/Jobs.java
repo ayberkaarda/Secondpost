@@ -1,0 +1,88 @@
+package dev.secondpost.carrier;
+
+import dev.secondpost.domain.Job;
+import dev.secondpost.domain.Outcome;
+import java.time.Instant;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.amqp.core.Declarables;
+import org.springframework.amqp.core.Message;
+import org.springframework.amqp.core.MessageBuilder;
+import org.springframework.amqp.core.MessageDeliveryMode;
+import org.springframework.amqp.core.MessageProperties;
+import org.springframework.amqp.core.QueueBuilder;
+import org.springframework.amqp.rabbit.annotation.RabbitListener;
+import org.springframework.amqp.rabbit.connection.CorrelationData;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.stereotype.Component;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
+
+/** Takes jobs from the broker. A job is only confirmed after the broker has its outcome, so none gets lost here. */
+@Component
+class Jobs {
+
+    private static final Logger LOG = LoggerFactory.getLogger(Jobs.class);
+
+    @Configuration(proxyBeanMethods = false)
+    static class Queues {
+        @Bean
+        Declarables queues() {
+            return new Declarables(
+                    QueueBuilder.durable(Job.QUEUE).quorum().build(),
+                    QueueBuilder.durable(Outcome.QUEUE).quorum().build());
+        }
+    }
+
+    private final Courier courier;
+    private final RabbitTemplate rabbit;
+    private final JsonMapper json;
+    /** Most of the time a job waits for an endpoint, and that costs a virtual thread nothing. */
+    private final ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor();
+
+    Jobs(Courier courier, RabbitTemplate rabbit, JsonMapper json) {
+        this.courier = courier;
+        this.rabbit = rabbit;
+        this.json = json;
+    }
+
+    /** Returns at once. The job is confirmed when the future completes, and goes to somebody else if it fails. */
+    @RabbitListener(queues = Job.QUEUE)
+    CompletableFuture<Void> receive(Message message) {
+        Job job;
+        try {
+            job = json.readValue(message.getBody(), Job.class);
+        } catch (JacksonException e) {
+            LOG.error("Dropped a job that cannot be read; its lease will end", e);
+            return CompletableFuture.completedFuture(null);
+        }
+        if (Instant.now().isAfter(job.until())) {
+            // It waited too long in the queue, and somebody else may have it already.
+            LOG.warn("Dropped a job of delivery {} whose time is over", job.delivery());
+            return CompletableFuture.completedFuture(null);
+        }
+        return CompletableFuture.supplyAsync(() -> courier.bring(job), threads).thenCompose(this::report);
+    }
+
+    private CompletableFuture<Void> report(Outcome outcome) {
+        CorrelationData confirmation = new CorrelationData(outcome.delivery());
+        rabbit.send(
+                "",
+                Outcome.QUEUE,
+                MessageBuilder.withBody(json.writeValueAsBytes(outcome))
+                        .setContentType(MessageProperties.CONTENT_TYPE_JSON)
+                        .setDeliveryMode(MessageDeliveryMode.PERSISTENT)
+                        .build(),
+                confirmation);
+        return confirmation.getFuture().thenAccept(confirm -> {
+            if (!confirm.ack()) {
+                throw new IllegalStateException("The broker did not take an outcome: " + confirm.reason());
+            }
+        });
+    }
+}
