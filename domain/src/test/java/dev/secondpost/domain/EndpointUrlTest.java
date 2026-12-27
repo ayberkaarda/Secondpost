@@ -39,6 +39,8 @@ class EndpointUrlTest {
                 "https://name@example.com",
                 "https://example.com/#part",
                 "https://example.com:0/",
+                "https://example.com:25/",
+                "https://example.com:1023/",
                 "https://example.com:70000/",
                 "https://exam ple.com",
                 "https://a_b.example.com",

@@ -26,6 +26,8 @@ public record Outcome(
 
     /** Reasons for having no answer. */
     public enum Failure {
+        /** The host leads to an address that is not on the internet. Nothing was sent. */
+        FORBIDDEN_ADDRESS,
         /** The host has no address. */
         UNKNOWN_HOST,
         /** Nobody accepted the connection. */
