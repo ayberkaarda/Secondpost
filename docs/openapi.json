@@ -536,6 +536,46 @@
         }
       }
     },
+    "/v1/endpoints/{id}/enable" : {
+      "post" : {
+        "tags" : [
+          "endpoint-controller"
+        ],
+        "operationId" : "enable",
+        "parameters" : [
+          {
+            "name" : "id",
+            "in" : "path",
+            "required" : true,
+            "schema" : {
+              "type" : "string"
+            }
+          }
+        ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Endpoint"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "The request was refused",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/deliveries/{id}/replay" : {
       "post" : {
         "tags" : [
@@ -559,6 +599,36 @@
               "*/*" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/Delivery"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "The request was refused",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/notifications" : {
+      "get" : {
+        "tags" : [
+          "notification-controller"
+        ],
+        "operationId" : "list_2",
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/NotificationList"
                 }
               }
             }
@@ -651,7 +721,7 @@
         "tags" : [
           "event-type-controller"
         ],
-        "operationId" : "list_2",
+        "operationId" : "list_3",
         "responses" : {
           "200" : {
             "description" : "OK",
@@ -721,7 +791,7 @@
         "tags" : [
           "delivery-controller"
         ],
-        "operationId" : "list_3",
+        "operationId" : "list_4",
         "parameters" : [
           {
             "name" : "state",
@@ -734,6 +804,7 @@
               ],
               "enum" : [
                 "QUEUED",
+                "HELD",
                 "SENDING",
                 "RETRYING",
                 "DELIVERED",
@@ -976,14 +1047,113 @@
           "createdAt" : {
             "type" : "string",
             "format" : "date-time"
+          },
+          "state" : {
+            "type" : "string",
+            "enum" : [
+              "HEALTHY",
+              "FAILING",
+              "UNREACHABLE",
+              "DISABLED"
+            ]
+          },
+          "health" : {
+            "$ref" : "#/components/schemas/EndpointHealth"
           }
         },
         "required" : [
           "createdAt",
           "description",
           "eventTypes",
+          "health",
           "id",
+          "state",
           "url"
+        ]
+      },
+      "EndpointHealth" : {
+        "type" : "object",
+        "properties" : {
+          "failingSince" : {
+            "type" : [
+              "string",
+              "null"
+            ],
+            "format" : "date-time"
+          },
+          "disableAt" : {
+            "type" : [
+              "string",
+              "null"
+            ],
+            "format" : "date-time"
+          },
+          "disabledAt" : {
+            "type" : [
+              "string",
+              "null"
+            ],
+            "format" : "date-time"
+          },
+          "heldSince" : {
+            "type" : [
+              "string",
+              "null"
+            ],
+            "format" : "date-time"
+          },
+          "nextProbeAt" : {
+            "type" : [
+              "string",
+              "null"
+            ],
+            "format" : "date-time"
+          },
+          "lastSuccessAt" : {
+            "type" : [
+              "string",
+              "null"
+            ],
+            "format" : "date-time"
+          },
+          "lastAttemptAt" : {
+            "type" : [
+              "string",
+              "null"
+            ],
+            "format" : "date-time"
+          },
+          "lastStatus" : {
+            "type" : [
+              "integer",
+              "null"
+            ],
+            "format" : "int32"
+          },
+          "lastFailure" : {
+            "type" : [
+              "string",
+              "null"
+            ]
+          },
+          "lastExcerpt" : {
+            "type" : [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required" : [
+          "disableAt",
+          "disabledAt",
+          "failingSince",
+          "heldSince",
+          "lastAttemptAt",
+          "lastExcerpt",
+          "lastFailure",
+          "lastStatus",
+          "lastSuccessAt",
+          "nextProbeAt"
         ]
       },
       "MessageRequest" : {
@@ -1175,6 +1345,7 @@
             "type" : "string",
             "enum" : [
               "QUEUED",
+              "HELD",
               "SENDING",
               "RETRYING",
               "DELIVERED",
@@ -1231,6 +1402,51 @@
           "state",
           "type",
           "url"
+        ]
+      },
+      "Notification" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "kind" : {
+            "type" : "string",
+            "enum" : [
+              "ENDPOINT_DISABLED"
+            ]
+          },
+          "endpointId" : {
+            "type" : "string"
+          },
+          "url" : {
+            "type" : "string"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        },
+        "required" : [
+          "createdAt",
+          "endpointId",
+          "id",
+          "kind",
+          "url"
+        ]
+      },
+      "NotificationList" : {
+        "type" : "object",
+        "properties" : {
+          "items" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/Notification"
+            }
+          }
+        },
+        "required" : [
+          "items"
         ]
       },
       "Message" : {
@@ -1475,12 +1691,19 @@
           "bytes" : {
             "type" : "integer",
             "format" : "int64"
+          },
+          "headers" : {
+            "type" : "object",
+            "additionalProperties" : {
+              "type" : "string"
+            }
           }
         },
         "required" : [
           "bytes",
           "excerpt",
           "failure",
+          "headers",
           "millis",
           "number",
           "replay",

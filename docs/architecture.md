@@ -22,6 +22,7 @@ flowchart LR
         carrier --> domain
     end
     server --> postgres[(PostgreSQL)]
+    server -- counts requests --> redis[(Redis)]
     server -- jobs --> rabbit[(RabbitMQ)]
     rabbit -- results --> server
     rabbit -- jobs --> carrier
@@ -48,6 +49,8 @@ erDiagram
     event_type ||--o{ subscription : "is wanted by"
     event_type ||--o{ message : "is the kind of"
     message ||--o{ delivery : "goes out as"
+    endpoint ||--o| endpoint_health : "is doing"
+    endpoint ||--o{ notification : "is told about in"
     endpoint ||--o{ delivery : receives
     delivery ||--o{ attempt : "was tried in"
     message {
@@ -105,7 +108,17 @@ stateDiagram-v2
     FAILED --> QUEUED: replay
 ```
 
-Whatever is not done becomes `CANCELLED` when its endpoint is deleted.
+Whatever is not done becomes `CANCELLED` when its endpoint is deleted, and `FAILED` when it is disabled.
+
+## Endpoints in trouble
+
+| What the endpoint does | What happens |
+| --- | --- |
+| Answers with errors | Its messages keep their schedule |
+| Does not answer five times in a row | It gets one probe after 1, 2, 4, 8 and then every 15 minutes. The other deliveries are `HELD` until one has an answer |
+| Has no success for 72 hours | It is disabled and the tenant is notified. Deliveries fail and can be replayed after somebody enables it |
+
+No endpoint has more than 20 requests at the same time and no tenant more than 200. Whatever is more waits in PostgreSQL. Tenants take turns, so a long queue of one does not delay another ([ADR-0008](adr/0008-one-endpoint-in-trouble-stays-alone.md)).
 
 ## Safety
 
@@ -126,6 +139,7 @@ Whatever is not done becomes `CANCELLED` when its endpoint is deleted.
 | RabbitMQ is away or loses its data | Events are still accepted. Leases end, and everything is handed over again |
 | A carrier dies | RabbitMQ gives its unconfirmed jobs to another one. The endpoint may see them twice |
 | A result arrives twice or late | Each claim has a number and is recorded once. A late success still counts |
+| Redis is away | Requests are not limited for that time ([ADR-0009](adr/0009-rate-limits-that-fail-open.md)) |
 | PostgreSQL is away | Nothing is accepted. The API says so with 503 |
 
 ## Phases
