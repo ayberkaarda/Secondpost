@@ -202,7 +202,19 @@ Grafana on http://localhost:3001 has a dashboard named Secondpost: how late the 
 
 ## Benchmarks
 
-BENCH
+200 events per second go to three endpoints of one tenant for 40 seconds. One hangs, one answers 500. The time is that of the healthy one, from accepting an event until its answer was there:
+
+| | p50 | p95 | p99 |
+|---|---:|---:|---:|
+| All endpoints healthy | 16 ms | 80 ms | 212 ms |
+| Two in trouble | 15 ms | 38 ms | 91 ms |
+| Two in trouble, without limits and breaks | 7,586 ms | 15,102 ms | 15,132 ms |
+
+<img src="docs/images/isolation.svg" alt="p99 for each second of the three runs, on a logarithmic scale" width="760">
+
+In the failure test a carrier, the server, RabbitMQ and PostgreSQL are killed while 50 events arrive every second. All 3,624 events that the company was told are accepted reached the endpoint, ten of them twice.
+
+Everything ran on one desktop computer. On a busy one the times are longer. Method, what the measurements found and their limits: [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Running tests
 
