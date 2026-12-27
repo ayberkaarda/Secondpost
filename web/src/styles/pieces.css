@@ -1,0 +1,320 @@
+/* What more than one page is made of. */
+
+.paper {
+  background: var(--paper);
+  border-radius: 14px;
+  position: relative;
+}
+
+/* Lies on the paper and says the most important thing of a page. */
+.card {
+  background: var(--white);
+  border-radius: 14px;
+  box-shadow:
+    0 1px 2px rgb(20 35 61 / 8%),
+    0 14px 36px rgb(20 35 61 / 10%);
+  position: relative;
+  padding: 34px var(--side) 32px;
+}
+
+.card h1 {
+  font-size: clamp(30px, 3.05vw, 44px);
+  line-height: 1.12;
+  font-weight: 600;
+  letter-spacing: -0.018em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.card.urgent {
+  padding-top: 38px;
+  padding-bottom: 36px;
+}
+
+.card.urgent h1 {
+  font-size: clamp(30px, 3.75vw, 54px);
+  line-height: 1.08;
+}
+
+/* The name of a thing leads to its page, without looking like a call to do so. */
+.name {
+  color: inherit;
+  text-decoration-color: var(--line);
+  text-underline-offset: 0.16em;
+}
+
+/* Easy to hit, without making the line higher. */
+h2 > .name {
+  position: relative;
+}
+
+h2 > .name::after {
+  content: '';
+  position: absolute;
+  inset: -11px -8px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .name:hover {
+    text-decoration-color: currentcolor;
+  }
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 24px 72px;
+}
+
+/* A sign and a sentence. */
+.said {
+  display: flex;
+  gap: 10px;
+}
+
+.said > svg {
+  margin-top: 5px;
+}
+
+.said > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.quiet {
+  color: var(--slate);
+}
+
+.small {
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.mono {
+  font-family: var(--mono);
+  font-size: 16px;
+}
+
+.quote {
+  font-family: var(--mono);
+  font-size: 16px;
+  line-height: 25px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px 16px;
+  overflow-wrap: anywhere;
+}
+
+.section-title {
+  font-size: 23px;
+  line-height: 30px;
+  font-weight: 600;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  padding: 8px 22px;
+  border: 1.5px solid var(--blue);
+  border-radius: 8px;
+  background: var(--blue);
+  color: var(--white);
+  font-size: 17px;
+  line-height: 22px;
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+  transition: transform 160ms var(--out);
+}
+
+.button.plain {
+  background: transparent;
+  color: var(--blue);
+  padding: 8px 20px;
+}
+
+.button.low {
+  min-height: 44px;
+  font-size: 16px;
+}
+
+.button:active {
+  transform: scale(0.97);
+}
+
+.button:disabled {
+  opacity: 0.8;
+  cursor: default;
+  transform: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .button:hover:enabled {
+    filter: brightness(1.1);
+  }
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+/* Names and values, with a line between them. */
+.facts {
+  border-bottom: 1px solid var(--line);
+}
+
+.facts > div {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  gap: 16px;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+  font-size: 17px;
+  line-height: 25px;
+}
+
+.facts dt {
+  color: var(--slate);
+}
+
+.facts dd {
+  overflow-wrap: anywhere;
+}
+
+.table {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: 100%;
+  font-size: 16px;
+  line-height: 22px;
+}
+
+.table th,
+.table td {
+  text-align: left;
+  vertical-align: baseline;
+  font-weight: 400;
+  padding: 12px 20px 12px 0;
+  border-top: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.table thead th {
+  border-top: 0;
+  padding-top: 0;
+  padding-bottom: 10px;
+  color: var(--slate);
+  font-size: 15px;
+  line-height: 20px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .table tbody tr:hover > * {
+    background: #edf3f6;
+  }
+}
+
+.back {
+  display: inline-flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 44px;
+  margin: -8px 0 8px;
+  font-weight: 600;
+  font-size: 17px;
+}
+
+@media (max-width: 960px) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .card,
+  .card.urgent {
+    padding-top: 22px;
+    padding-bottom: 20px;
+  }
+
+  .card h1,
+  .card.urgent h1 {
+    font-size: 30px;
+    line-height: 34px;
+  }
+
+  .said {
+    gap: 9px;
+  }
+
+  .said > svg {
+    margin-top: 4px;
+  }
+
+  .quote {
+    font-size: 14px;
+    line-height: 23px;
+  }
+
+  .section-title {
+    font-size: 18px;
+    line-height: 24px;
+  }
+
+  .small {
+    font-size: 14px;
+    line-height: 20px;
+  }
+
+  .buttons {
+    display: grid;
+    gap: 10px;
+  }
+
+  .facts > div {
+    grid-template-columns: 82px minmax(0, 1fr);
+    gap: 6px;
+    font-size: 15px;
+    line-height: 22px;
+  }
+
+  .facts .mono {
+    font-size: 14px;
+  }
+
+  .back {
+    margin: -6px 4px 4px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .button,
+  .button:active {
+    transition: none;
+    transform: none;
+  }
+
+  .button:active {
+    opacity: 0.75;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .card {
+    outline: 1.5px solid var(--ink);
+  }
+
+  .table th,
+  .table td {
+    border-color: currentcolor;
+  }
+
+  .button:disabled {
+    opacity: 1;
+  }
+}
