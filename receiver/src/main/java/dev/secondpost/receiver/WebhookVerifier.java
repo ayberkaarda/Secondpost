@@ -21,8 +21,12 @@ final class WebhookVerifier {
     private final byte[] key;
     private final Clock clock;
 
+    /** @throws IllegalArgumentException if this is no secret */
     WebhookVerifier(String secret, Clock clock) {
         this.key = Base64.getDecoder().decode(secret.replaceFirst("^whsec_", ""));
+        if (key.length == 0) {
+            throw new IllegalArgumentException("The secret is empty");
+        }
         this.clock = clock;
     }
 
