@@ -5,6 +5,8 @@ import static org.awaitility.Awaitility.await;
 
 import dev.secondpost.Api.Client;
 import dev.secondpost.domain.Job;
+import dev.secondpost.domain.Outcome;
+import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -71,6 +73,21 @@ class DispatchTest {
                 .anyMatch(job -> next.equals(job.headers().get("Webhook-Id"))));
         assertThat(state(client, message)).isEqualTo("DELIVERED");
         assertThat(client.attempts(message).size()).isGreaterThanOrEqualTo(2);
+    }
+
+    /** Otherwise its outcome would come back forever, and those next to it as well. */
+    @Test
+    void anAnswerCanContainAnything() {
+        Client client = api.tenant();
+        String url = url();
+        client.endpoint("order.paid", url);
+        carrier.answer(
+                url,
+                job -> new Outcome(job.delivery(), job.claim(), Instant.now(), 5, 200, null, "a\0b", 3, job.headers()));
+        String message = client.message("order.paid");
+        await().until(() -> state(client, message).equals("DELIVERED"));
+        assertThat(client.attempts(message).get(0).path("excerpt").asString()).isEqualTo("a\uFFFDb");
+        assertThat(carrier.jobs(url)).hasSize(1);
     }
 
     @Test

@@ -72,6 +72,8 @@ class DeliveryStore {
 
     /** Must be called in a transaction, which holds the lock. False if another instance has it. */
     boolean takeTurn() {
+        // Does not wait for the disk. If a crash loses a claim, the delivery is handed over again, which is allowed.
+        jdbc.sql("set local synchronous_commit = off").update();
         return jdbc.sql("select pg_try_advisory_xact_lock(:turn)")
                 .param("turn", TURN)
                 .query(Boolean.class)
@@ -106,12 +108,17 @@ class DeliveryStore {
                             select id, next_attempt_at, tenant_id,
                                    row_number() over (partition by tenant_id order by turn, next_attempt_at, id) as turn
                               from ready),
-                        due as (
-                            select d.tenant_id, d.id from fair join delivery d on d.id = fair.id
+                        chosen as (
+                            select fair.id from fair
                              where fair.turn <= :perTenant
                                    - (select sum(place.busy) from place where place.tenant_id = fair.tenant_id)
-                               and d.next_attempt_at <= now()
-                             order by fair.turn, fair.next_attempt_at limit :most for update of d skip locked)
+                             order by fair.turn, fair.next_attempt_at limit :most),
+                        due as (
+                            -- One by one through the index. As a join this reads everything that waits.
+                            select one.tenant_id, one.id from chosen cross join lateral (
+                                   select d.tenant_id, d.id from delivery d
+                                    where d.id = chosen.id and d.next_attempt_at <= now()
+                                      for update skip locked) one)
                         update delivery d
                            set state = 'SENDING', claim = d.claim + 1, next_attempt_at = now() + :lease * interval '1 ms'
                           from due, endpoint e, message m
@@ -221,12 +228,17 @@ class DeliveryStore {
                                 outcome.failure() == null
                                         ? null
                                         : outcome.failure().name())
-                        .param("excerpt", outcome.excerpt())
+                        .param("excerpt", storable(outcome.excerpt()))
                         .param("bytes", outcome.bytes())
                         .param("replay", delivery.isReplay(outcome.claim()))
                         .param("headers", headers)
                         .update()
                 == 1;
+    }
+
+    /** An endpoint can answer with anything, and PostgreSQL has no text with a null character. */
+    static String storable(String text) {
+        return text.replace('\0', '\uFFFD');
     }
 
     void count(String id, boolean replay) {
