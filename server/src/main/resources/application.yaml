@@ -31,8 +31,6 @@ spring:
     listener:
       simple:
         prefetch: 50
-        # An outcome belongs to the trace of its message.
-        observation-enabled: true
   jackson:
     deserialization:
       fail-on-unknown-properties: true

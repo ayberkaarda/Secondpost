@@ -7,8 +7,11 @@ import dev.secondpost.domain.Outcome;
 import javax.sql.DataSource;
 import org.springframework.amqp.core.Declarables;
 import org.springframework.amqp.core.QueueBuilder;
+import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
+import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.jdbc.autoconfigure.DataSourceProperties;
+import org.springframework.boot.rabbitmq.autoconfigure.SimpleRabbitListenerContainerFactoryConfigurer;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -22,6 +25,13 @@ import org.springframework.jdbc.support.JdbcTransactionManager;
 class DispatchConfiguration {
 
     static final String DISPATCH = "dispatch";
+    static final String OUTCOMES = "batchesOfOutcomes";
+
+    /** Outcomes that are written down together. */
+    private static final int BATCH = 100;
+
+    /** How long a batch that is not full waits for more. Places at endpoints are taken for as long. */
+    private static final long BATCH_WAIT_MILLIS = 10;
 
     @Bean(defaultCandidate = false)
     @Qualifier(DISPATCH)
@@ -51,6 +61,19 @@ class DispatchConfiguration {
     @Qualifier(DISPATCH)
     JdbcTransactionManager dispatchTransactions(@Qualifier(DISPATCH) DataSource dataSource) {
         return new JdbcTransactionManager(dataSource);
+    }
+
+    @Bean(OUTCOMES)
+    SimpleRabbitListenerContainerFactory outcomes(
+            SimpleRabbitListenerContainerFactoryConfigurer defaults, ConnectionFactory connections) {
+        SimpleRabbitListenerContainerFactory factory = new SimpleRabbitListenerContainerFactory();
+        defaults.configure(factory, connections);
+        factory.setBatchListener(true);
+        factory.setConsumerBatchEnabled(true);
+        factory.setBatchSize(BATCH);
+        factory.setPrefetchCount(2 * BATCH);
+        factory.setBatchReceiveTimeout(BATCH_WAIT_MILLIS);
+        return factory;
     }
 
     /** Losing what is in them loses no delivery, but quorum queues survive a restart of the broker anyway. */

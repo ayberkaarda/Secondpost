@@ -1,6 +1,7 @@
 package dev.secondpost.dispatch;
 
 import dev.secondpost.dispatch.DeliveryStore.Open;
+import dev.secondpost.dispatch.HealthStore.Endpoint;
 import dev.secondpost.domain.Health;
 import dev.secondpost.domain.HealthPolicy;
 import dev.secondpost.domain.Outcome;
@@ -9,15 +10,20 @@ import dev.secondpost.health.HealthProperties;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.TreeMap;
 import java.util.concurrent.ThreadLocalRandom;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.amqp.AmqpRejectAndDontRequeueException;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.dao.NonTransientDataAccessException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -68,64 +74,108 @@ class Outcomes {
                 .build();
     }
 
-    @RabbitListener(queues = Outcome.QUEUE, concurrency = "${secondpost.dispatch.listeners}")
-    void receive(Message message) {
-        Outcome outcome;
-        try {
-            outcome = json.readValue(message.getBody(), Outcome.class);
-        } catch (JacksonException e) {
-            LOG.error("Dropped an outcome that cannot be read; the delivery is sent again later", e);
-            throw new AmqpRejectAndDontRequeueException(e);
+    /**
+     * Takes what has arrived, up to a batch. One transaction for all of it: with one for each outcome, those of a healthy
+     * endpoint would wait in line behind those of a broken one (docs/adr/0008).
+     */
+    @RabbitListener(
+            queues = Outcome.QUEUE,
+            containerFactory = DispatchConfiguration.OUTCOMES,
+            concurrency = "${secondpost.dispatch.listeners}")
+    void receive(List<Message> messages) {
+        List<Outcome> outcomes = new ArrayList<>();
+        for (Message message : messages) {
+            try {
+                outcomes.add(json.readValue(message.getBody(), Outcome.class));
+            } catch (JacksonException e) {
+                LOG.error("Dropped an outcome that cannot be read; the delivery is sent again later", e);
+            }
         }
-        record(outcome);
-    }
-
-    /** Safe to call twice, late, and in any order. */
-    void record(Outcome outcome) {
-        transaction.executeWithoutResult(_ -> {
-            Optional<Open> found = store.lock(outcome.delivery());
-            String headers = json.writeValueAsString(outcome.headers() == null ? Map.of() : outcome.headers());
-            if (found.isEmpty() || !store.record(found.get(), outcome, headers)) {
-                return;
-            }
-            Open delivery = found.get();
-            boolean replay = delivery.isReplay(outcome.claim());
-            metrics.attempt(outcome, delivery.attempts() == 0, delivery.createdAt());
-            store.count(outcome.delivery(), replay);
-            if (outcome.succeeded()) {
-                // Also if it is late: the endpoint has the message, so nobody has to send it again.
-                if (!delivery.state().equals("DELIVERED")) {
-                    store.finish(outcome.delivery(), "DELIVERED");
-                }
-            } else if (delivery.state().equals("SENDING") && delivery.claim() == outcome.claim()) {
-                Optional<Duration> wait = replay
-                        ? Optional.empty()
-                        : retries.after(
-                                delivery.tries() + 1,
-                                ThreadLocalRandom.current().nextDouble());
-                wait.ifPresentOrElse(
-                        time -> store.retry(outcome.delivery(), time),
-                        () -> store.finish(outcome.delivery(), "FAILED"));
-            }
-            judge(delivery, outcome);
-        });
-        // A place is free now.
+        try {
+            record(outcomes);
+        } catch (NonTransientDataAccessException e) {
+            recordOneByOne(outcomes, e);
+        }
+        // Places are free now.
         dispatcher.wake();
     }
 
+    /** One that cannot be stored must not hold up the others forever. */
+    private void recordOneByOne(List<Outcome> outcomes, NonTransientDataAccessException reason) {
+        LOG.warn("Could not store {} outcomes together: {}", outcomes.size(), reason.getMessage());
+        for (Outcome outcome : outcomes) {
+            try {
+                record(List.of(outcome));
+            } catch (DataAccessResourceFailureException e) {
+                throw e;
+            } catch (NonTransientDataAccessException e) {
+                LOG.error("Dropped an outcome of delivery {}; it is sent again later", outcome.delivery(), e);
+            }
+        }
+    }
+
+    /** Safe to call twice, late, and in any order. */
+    private void record(List<Outcome> outcomes) {
+        // Everybody locks deliveries in the same order, and endpoints after them.
+        List<Outcome> sorted = outcomes.stream()
+                .sorted(Comparator.comparing(Outcome::delivery).thenComparingInt(Outcome::claim))
+                .toList();
+        List<Runnable> counted = new ArrayList<>();
+        transaction.executeWithoutResult(_ -> {
+            Map<Endpoint, List<Outcome>> byEndpoint = new TreeMap<>();
+            for (Outcome outcome : sorted) {
+                Optional<Open> found = store.lock(outcome.delivery());
+                String headers = json.writeValueAsString(outcome.headers() == null ? Map.of() : outcome.headers());
+                if (found.isEmpty() || !store.record(found.get(), outcome, headers)) {
+                    continue;
+                }
+                Open delivery = found.get();
+                move(delivery, outcome);
+                counted.add(() -> metrics.attempt(outcome, delivery.attempts() == 0, delivery.createdAt()));
+                byEndpoint
+                        .computeIfAbsent(new Endpoint(delivery.tenant(), delivery.endpoint()), _ -> new ArrayList<>())
+                        .add(outcome);
+            }
+            byEndpoint.forEach(this::judge);
+        });
+        counted.forEach(Runnable::run);
+    }
+
+    private void move(Open delivery, Outcome outcome) {
+        boolean replay = delivery.isReplay(outcome.claim());
+        store.count(outcome.delivery(), replay);
+        if (outcome.succeeded()) {
+            // Also if it is late: the endpoint has the message, so nobody has to send it again.
+            if (!delivery.state().equals("DELIVERED")) {
+                store.finish(outcome.delivery(), "DELIVERED");
+            }
+        } else if (delivery.state().equals("SENDING") && delivery.claim() == outcome.claim()) {
+            Optional<Duration> wait = replay
+                    ? Optional.empty()
+                    : retries.after(
+                            delivery.tries() + 1, ThreadLocalRandom.current().nextDouble());
+            wait.ifPresentOrElse(
+                    time -> store.retry(outcome.delivery(), time), () -> store.finish(outcome.delivery(), "FAILED"));
+        }
+    }
+
     /** Every attempt says something about the endpoint, also a replay and one that is late. */
-    private void judge(Open delivery, Outcome outcome) {
-        long tenant = delivery.tenant();
-        String endpoint = delivery.endpoint();
-        if (outcome.succeeded() && healths.isKnownToBeGood(tenant, endpoint)) {
+    private void judge(Endpoint endpoint, List<Outcome> outcomes) {
+        Instant now = clock.instant();
+        if (healths.isOldNews(endpoint, outcomes, now, policy)) {
             return;
         }
-        Instant now = clock.instant();
-        Health health = healths.lock(tenant, endpoint).after(outcome, now, policy);
-        healths.save(tenant, endpoint, health, outcome);
-        if (health.isHopeless(now, policy) && healths.disable(tenant, endpoint)) {
-            LOG.info("Disabled endpoint {}, which has failed since {}", endpoint, health.failingSince());
-            notices.disabled(tenant, endpoint, health.failingSince());
+        List<Outcome> inOrder = outcomes.stream()
+                .sorted(Comparator.comparing(outcome -> outcome.sentAt().plusMillis(outcome.millis())))
+                .toList();
+        Health health = healths.lock(endpoint);
+        for (Outcome outcome : inOrder) {
+            health = health.after(outcome, now, policy);
+        }
+        healths.save(endpoint, health, inOrder);
+        if (health.isHopeless(now, policy) && healths.disable(endpoint)) {
+            LOG.info("Disabled endpoint {}, which has failed since {}", endpoint.id(), health.failingSince());
+            notices.disabled(endpoint.tenant(), endpoint.id(), health.failingSince());
         }
     }
 }
