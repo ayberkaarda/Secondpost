@@ -127,7 +127,7 @@ No endpoint has more than 20 requests at the same time and no tenant more than 2
 | Somebody makes up a message, or changes or records one | A signature over ID, time and body, with a secret for each endpoint. See [Receiving messages](receiving.md) |
 | A copy of the database gets out | API keys are stored as hashes, signing secrets are encrypted with a key that is not in the database |
 | An endpoint leads into our network | The carrier checks the address of every connection ([ADR-0007](adr/0007-no-requests-into-our-own-network.md)) |
-| An endpoint answers forever or with gigabytes | One limit for the whole request, and only the first 64 KB are read |
+| An endpoint answers forever or with gigabytes | One limit for the whole request, and only the first 64 KB of the body are read. The head has at most 100 lines of 8 KB |
 | A hole in the HTTP client | The carrier has no password of the database and no secret, and no network with either |
 
 ## When something fails

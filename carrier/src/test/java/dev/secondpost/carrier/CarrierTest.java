@@ -22,6 +22,7 @@ import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -185,6 +186,34 @@ class CarrierTest {
         assertThat(outcome.succeeded()).isTrue();
         assertThat(outcome.excerpt()).isEqualTo("€".repeat(512));
         assertThat(outcome.bytes()).isEqualTo(65_536);
+    }
+
+    /** Neither one line without an end nor lines without an end. */
+    @Test
+    void readsOnlySoMuchOfTheHead() throws IOException {
+        for (String part : List.of("a".repeat(1_000), "Some: thing\r\n")) {
+            try (ServerSocket endless = new ServerSocket(0)) {
+                AtomicLong sent = new AtomicLong();
+                Thread.startVirtualThread(() -> {
+                    try (Socket socket = endless.accept()) {
+                        OutputStream out = socket.getOutputStream();
+                        out.write("HTTP/1.1 200 OK\r\nX: ".getBytes(StandardCharsets.UTF_8));
+                        byte[] bytes = part.getBytes(StandardCharsets.UTF_8);
+                        while (true) {
+                            out.write(bytes);
+                            sent.addAndGet(bytes.length);
+                        }
+                    } catch (IOException e) {
+                        // The other side has hung up.
+                    }
+                });
+                Outcome outcome = bring("http://127.0.0.1:" + endless.getLocalPort());
+                assertThat(outcome.failure()).isEqualTo(Failure.BROKEN_ANSWER);
+                assertThat(outcome.millis()).isLessThan(1_500);
+                // Most of it was only waiting in the buffers of the connection.
+                assertThat(sent.get()).isLessThan(20_000_000);
+            }
+        }
     }
 
     @Test

@@ -26,6 +26,7 @@ import org.apache.hc.client5.http.config.RequestConfig;
 import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
 import org.apache.hc.client5.http.impl.classic.HttpClients;
 import org.apache.hc.client5.http.impl.io.DefaultHttpClientConnectionOperator;
+import org.apache.hc.client5.http.impl.io.ManagedHttpClientConnectionFactory;
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
 import org.apache.hc.client5.http.io.HttpClientConnectionOperator;
 import org.apache.hc.client5.http.ssl.DefaultClientTlsStrategy;
@@ -33,6 +34,7 @@ import org.apache.hc.client5.http.ssl.TlsSocketStrategy;
 import org.apache.hc.core5.http.ClassicHttpResponse;
 import org.apache.hc.core5.http.ContentType;
 import org.apache.hc.core5.http.URIScheme;
+import org.apache.hc.core5.http.config.Http1Config;
 import org.apache.hc.core5.http.config.RegistryBuilder;
 import org.apache.hc.core5.http.io.entity.StringEntity;
 import org.apache.hc.core5.util.TimeValue;
@@ -49,6 +51,10 @@ class Courier {
     /** Requests at the same time. The queue hands out fewer. */
     private static final int MAX_CONNECTIONS = 10_000;
 
+    /** The client reads the head of an answer completely. Without limits it would keep whatever comes. */
+    private static final Http1Config HEAD =
+            Http1Config.custom().setMaxLineLength(8_192).setMaxHeaderCount(100).build();
+
     private final CloseableHttpClient http;
     private final CarrierProperties properties;
     private final Gate gate;
@@ -62,6 +68,9 @@ class Courier {
         Timeout most = Timeout.of(properties.timeout());
         this.http = HttpClients.custom()
                 .setConnectionManager(connections(gate)
+                        .setConnectionFactory(ManagedHttpClientConnectionFactory.builder()
+                                .http1Config(HEAD)
+                                .build())
                         .setMaxConnTotal(MAX_CONNECTIONS)
                         .setMaxConnPerRoute(MAX_CONNECTIONS)
                         .setDefaultConnectionConfig(ConnectionConfig.custom()
