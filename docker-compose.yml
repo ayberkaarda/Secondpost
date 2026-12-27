@@ -122,7 +122,7 @@ services:
     environment:
       SECONDPOST_RABBIT: amqp://secondpost:${SECONDPOST_RABBIT_PASSWORD:-rabbit-change-me}@rabbitmq:5672
       # The receiver of the demo is in our own network. Leave this empty in production.
-      SECONDPOST_INTERNAL_HOSTS: receiver
+      SECONDPOST_INTERNAL_HOSTS: receiver,warehouse.test,crm.example.com,ledger.example.com
       SECONDPOST_TELEMETRY: ${SECONDPOST_TELEMETRY:-false}
       SECONDPOST_OTLP: http://telemetry:4318
       LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
@@ -137,14 +137,16 @@ services:
       start_period: 40s
       retries: 20
 
-  # Plays the endpoints of customers.
+  # Plays the endpoints of customers, each under a name of its own.
   receiver:
     image: secondpost-receiver
     build:
       context: .
       args:
         PROGRAM: receiver
-    networks: [outside]
+    networks:
+      outside:
+        aliases: [warehouse.test, crm.example.com, ledger.example.com]
     ports:
       - "127.0.0.1:${SECONDPOST_RECEIVER_PORT:-8070}:8070"
     healthcheck:
