@@ -18,6 +18,8 @@ test('a key that may only read is offered nothing else', async ({ page, request 
   } finally {
     await call(request, 'DELETE', `/v1/keys/${id}`);
   }
+  const headers = { Authorization: `Bearer ${secret}` };
+  expect((await request.get('/v1/me', { headers })).status()).toBe(401);
   // It is asked again after some seconds, and then it is over.
   await expect(page.getByText('The service does not accept this key any more.')).toBeVisible({
     timeout: 15_000,
