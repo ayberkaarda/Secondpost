@@ -1,0 +1,3 @@
+# Its script only chooses a version of Vue, and the one for Vue 3 is there already.
+allowBuilds:
+  vue-demi: false
