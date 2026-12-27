@@ -175,6 +175,45 @@ services:
       receiver:
         condition: service_healthy
 
+  # Writes three days of sample data for the demo tenant into the database, then exits. Harmless to run again.
+  history:
+    image: postgres:18.7-alpine
+    command: ["psql", "-v", "ON_ERROR_STOP=1", "-q", "-f", "/history.sql"]
+    environment:
+      PGHOST: postgres
+      PGDATABASE: secondpost
+      PGUSER: secondpost_owner
+      PGPASSWORD: ${SECONDPOST_DB_OWNER_PASSWORD:-owner-change-me}
+    volumes:
+      - ./scripts/history.sql:/history.sql:ro
+    networks: [inside]
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+
+  # The console. Serves files and passes calls of the API on.
+  web:
+    image: secondpost-web
+    restart: unless-stopped
+    build:
+      context: ./web
+    environment:
+      API: http://server:8080
+      NGINX_ENTRYPOINT_LOCAL_RESOLVERS: "1"
+    networks: [outside]
+    ports:
+      - "127.0.0.1:${SECONDPOST_WEB_PORT:-3000}:8080"
+    depends_on:
+      server:
+        condition: service_healthy
+      history:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   # Grafana with stores for metrics and traces:
   # SECONDPOST_TELEMETRY=true docker compose --profile observability up -d
   telemetry:
