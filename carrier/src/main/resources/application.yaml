@@ -18,6 +18,8 @@ secondpost:
     connect-timeout: 5s
     timeout: 15s
     max-answer: 65536
+    # Only for demos: requests to these names may go into our own network.
+    internal-hosts: ${SECONDPOST_INTERNAL_HOSTS:}
 
 # Only for the operator. A carrier serves nobody.
 server:

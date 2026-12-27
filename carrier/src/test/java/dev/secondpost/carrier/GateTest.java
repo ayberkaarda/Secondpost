@@ -1,0 +1,117 @@
+package dev.secondpost.carrier;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import dev.secondpost.carrier.Gate.ForbiddenAddressException;
+import dev.secondpost.domain.Job;
+import dev.secondpost.domain.Outcome;
+import dev.secondpost.domain.Outcome.Failure;
+import java.io.IOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.UnknownHostException;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayDeque;
+import java.util.List;
+import java.util.Map;
+import java.util.Queue;
+import java.util.Set;
+import org.apache.hc.client5.http.DnsResolver;
+import org.junit.jupiter.api.Test;
+
+/** An attacker decides what a name means, and can change it between two questions. */
+class GateTest {
+
+    /** Answers each question with the next of the given answers. */
+    private static final class Names implements DnsResolver {
+
+        private final Queue<InetAddress[]> answers = new ArrayDeque<>();
+
+        Names answer(String... addresses) throws UnknownHostException {
+            InetAddress[] answer = new InetAddress[addresses.length];
+            for (int i = 0; i < addresses.length; i++) {
+                answer[i] = InetAddress.getByName(addresses[i]);
+            }
+            answers.add(answer);
+            return this;
+        }
+
+        @Override
+        public InetAddress[] resolve(String host) throws UnknownHostException {
+            InetAddress[] next = answers.poll();
+            if (next == null) {
+                throw new UnknownHostException("Asked more often than expected for " + host);
+            }
+            return next;
+        }
+
+        @Override
+        public String resolveCanonicalHostname(String host) {
+            return host;
+        }
+    }
+
+    private static Outcome bring(Names names, int port) throws IOException {
+        Courier courier = new Courier(
+                new CarrierProperties(Duration.ofSeconds(1), Duration.ofSeconds(2), 1_000, Set.of()),
+                new Gate(Set.of(), names));
+        try {
+            return courier.bring(new Job(
+                    "dlv_1",
+                    1,
+                    "http://attacker.example:" + port,
+                    Map.of(),
+                    "{}",
+                    Instant.now().plusSeconds(9)));
+        } finally {
+            courier.close();
+        }
+    }
+
+    @Test
+    void aNameThatLeadsInsideIsRefused() throws IOException {
+        try (ServerSocket inside = new ServerSocket(0, 5, InetAddress.getLoopbackAddress())) {
+            inside.setSoTimeout(200);
+            assertThat(bring(new Names().answer("127.0.0.1"), inside.getLocalPort())
+                            .failure())
+                    .isEqualTo(Failure.FORBIDDEN_ADDRESS);
+            // The good address first, so that a check of only one would pass.
+            assertThat(bring(new Names().answer("1.1.1.1", "127.0.0.1"), inside.getLocalPort())
+                            .failure())
+                    .isEqualTo(Failure.FORBIDDEN_ADDRESS);
+            assertThatThrownBy(inside::accept).isInstanceOf(java.net.SocketTimeoutException.class);
+        }
+    }
+
+    /** The first answer passes, the second one would be used by a client that looks the name up again. */
+    @Test
+    void aNameThatChangesIsCheckedEachTime() throws IOException {
+        DnsResolver checked = new Gate(Set.of(), new Names().answer("1.1.1.1").answer("127.0.0.1")).resolver();
+        assertThat(checked.resolve("attacker.example")).hasSize(1);
+        assertThatThrownBy(() -> checked.resolve("attacker.example")).isInstanceOf(ForbiddenAddressException.class);
+    }
+
+    /** Even if every check of names were missing. */
+    @Test
+    void aSocketDoesNotConnectToAnAddressInside() throws IOException {
+        Gate gate = new Gate(Set.of("demo"), new Names());
+        try (ServerSocket inside = new ServerSocket(0, 5, InetAddress.getLoopbackAddress());
+                Socket socket = gate.socket();
+                Socket allowed = gate.socket()) {
+            InetSocketAddress target = new InetSocketAddress(InetAddress.getLoopbackAddress(), inside.getLocalPort());
+            for (InetSocketAddress wrong : List.of(target, InetSocketAddress.createUnresolved("localhost", 80))) {
+                assertThatThrownBy(() -> socket.connect(wrong, 100)).isInstanceOf(UnknownHostException.class);
+            }
+            gate.begin("DEMO");
+            allowed.connect(target, 1_000);
+            assertThat(allowed.isConnected()).isTrue();
+            gate.end();
+            // The permission belongs to that one job.
+            assertThatThrownBy(() -> socket.connect(target, 100)).isInstanceOf(ForbiddenAddressException.class);
+        }
+    }
+}

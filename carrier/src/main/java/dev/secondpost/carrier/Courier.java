@@ -17,16 +17,25 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import javax.net.ssl.SSLException;
 import org.apache.hc.client5.http.ConnectTimeoutException;
+import org.apache.hc.client5.http.DnsResolver;
 import org.apache.hc.client5.http.HttpHostConnectException;
+import org.apache.hc.client5.http.SchemePortResolver;
 import org.apache.hc.client5.http.classic.methods.HttpPost;
 import org.apache.hc.client5.http.config.ConnectionConfig;
 import org.apache.hc.client5.http.config.RequestConfig;
 import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
 import org.apache.hc.client5.http.impl.classic.HttpClients;
+import org.apache.hc.client5.http.impl.io.DefaultHttpClientConnectionOperator;
 import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
+import org.apache.hc.client5.http.io.HttpClientConnectionOperator;
+import org.apache.hc.client5.http.ssl.DefaultClientTlsStrategy;
+import org.apache.hc.client5.http.ssl.TlsSocketStrategy;
 import org.apache.hc.core5.http.ClassicHttpResponse;
 import org.apache.hc.core5.http.ContentType;
+import org.apache.hc.core5.http.URIScheme;
+import org.apache.hc.core5.http.config.RegistryBuilder;
 import org.apache.hc.core5.http.io.entity.StringEntity;
+import org.apache.hc.core5.util.TimeValue;
 import org.apache.hc.core5.util.Timeout;
 import org.springframework.stereotype.Component;
 
@@ -42,20 +51,24 @@ class Courier {
 
     private final CloseableHttpClient http;
     private final CarrierProperties properties;
+    private final Gate gate;
     private final Clock clock = Clock.systemUTC();
     private final ScheduledExecutorService alarm = Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().daemon().name("alarm").factory());
 
-    Courier(CarrierProperties properties) {
+    Courier(CarrierProperties properties, Gate gate) {
         this.properties = properties;
+        this.gate = gate;
         Timeout most = Timeout.of(properties.timeout());
         this.http = HttpClients.custom()
-                .setConnectionManager(PoolingHttpClientConnectionManagerBuilder.create()
+                .setConnectionManager(connections(gate)
                         .setMaxConnTotal(MAX_CONNECTIONS)
                         .setMaxConnPerRoute(MAX_CONNECTIONS)
                         .setDefaultConnectionConfig(ConnectionConfig.custom()
                                 .setConnectTimeout(Timeout.of(properties.connectTimeout()))
                                 .setSocketTimeout(most)
+                                // A name can get another address.
+                                .setTimeToLive(TimeValue.ofMinutes(1))
                                 .build())
                         .build())
                 .setDefaultRequestConfig(RequestConfig.custom()
@@ -73,10 +86,29 @@ class Courier {
                 .build();
     }
 
+    private static PoolingHttpClientConnectionManagerBuilder connections(Gate gate) {
+        return new PoolingHttpClientConnectionManagerBuilder() {
+            @Override
+            protected HttpClientConnectionOperator createConnectionOperator(
+                    SchemePortResolver ports, DnsResolver names, TlsSocketStrategy tls) {
+                return new DefaultHttpClientConnectionOperator(
+                        _ -> gate.socket(),
+                        ports,
+                        gate.resolver(),
+                        RegistryBuilder.<TlsSocketStrategy>create()
+                                .register(
+                                        URIScheme.HTTPS.id,
+                                        tls == null ? DefaultClientTlsStrategy.createDefault() : tls)
+                                .build());
+            }
+        };
+    }
+
     Outcome bring(Job job) {
         Instant sentAt = clock.instant();
         long begin = System.nanoTime();
         HttpPost request = new HttpPost(job.url());
+        gate.begin(request.getAuthority().getHostName());
         job.headers().forEach(request::setHeader);
         request.setEntity(new StringEntity(job.body(), ContentType.APPLICATION_JSON));
         // The timeouts of a socket begin again with every byte. This one does not.
@@ -99,6 +131,7 @@ class Courier {
             return outcome(job, sentAt, begin, 0, failure, new Answer("", 0));
         } finally {
             bell.cancel(false);
+            gate.end();
         }
     }
 
@@ -138,6 +171,7 @@ class Courier {
 
     private static Failure failure(Exception e) {
         return switch (e) {
+            case Gate.ForbiddenAddressException _ -> Failure.FORBIDDEN_ADDRESS;
             case UnknownHostException _ -> Failure.UNKNOWN_HOST;
             case ConnectTimeoutException _ -> Failure.TIMEOUT;
             case java.net.SocketTimeoutException _ -> Failure.TIMEOUT;
