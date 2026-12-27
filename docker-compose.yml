@@ -224,7 +224,7 @@ services:
       start_period: 180s
     networks: [outside]
     ports:
-      - "127.0.0.1:${SECONDPOST_GRAFANA_PORT:-3000}:3000"
+      - "127.0.0.1:${SECONDPOST_GRAFANA_PORT:-3001}:3000"
     volumes:
       - ./deploy/grafana/secondpost.json:/otel-lgtm/grafana/conf/provisioning/dashboards/secondpost.json:ro
       - ./deploy/grafana/dashboards.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/secondpost.yaml:ro
