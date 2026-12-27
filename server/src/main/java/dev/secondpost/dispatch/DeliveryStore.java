@@ -83,6 +83,10 @@ class DeliveryStore {
     /**
      * Takes deliveries that are due, also those whose lease has ended. Tenants take turns, and the endpoints of a tenant
      * as well, so nobody waits behind the queue of somebody else (docs/adr/0008).
+     *
+     * <p>The tables grow faster than the statistics of the planner, and a wrong guess once made it combine every message
+     * of a tenant with every delivery. So rows are looked up one by one ({@code lateral} with {@code offset 0} or a lock,
+     * and {@code any (array(...))}), which leaves it no choice.
      */
     List<Claimed> claim(int most, int perEndpoint, int perTenant, Duration lease) {
         return jdbc.sql(LANES + """
@@ -114,22 +118,28 @@ class DeliveryStore {
                                    - (select sum(place.busy) from place where place.tenant_id = fair.tenant_id)
                              order by fair.turn, fair.next_attempt_at limit :most),
                         due as (
-                            -- One by one through the index. As a join this reads everything that waits.
                             select one.tenant_id, one.id from chosen cross join lateral (
                                    select d.tenant_id, d.id from delivery d
                                     where d.id = chosen.id and d.next_attempt_at <= now()
-                                      for update skip locked) one)
-                        update delivery d
-                           set state = 'SENDING', claim = d.claim + 1, next_attempt_at = now() + :lease * interval '1 ms'
-                          from due, endpoint e, message m
-                         where d.tenant_id = due.tenant_id and d.id = due.id
-                           and e.tenant_id = d.tenant_id and e.id = d.endpoint_id and e.deleted_at is null
-                           and m.tenant_id = d.tenant_id and m.id = d.message_id
-                        returning d.id, d.claim, d.message_id, e.url, m.body, m.trace, d.next_attempt_at,
-                                  array(select s.id || ' ' || encode(s.sealed, 'base64') from signing_secret s
-                                         where s.tenant_id = d.tenant_id and s.endpoint_id = d.endpoint_id
-                                           and (s.expires_at is null or s.expires_at > now())
-                                         order by s.id desc) as secrets
+                                      for update skip locked) one),
+                        claimed as (
+                            update delivery d
+                               set state = 'SENDING', claim = d.claim + 1,
+                                   next_attempt_at = now() + :lease * interval '1 ms'
+                             where d.id = any (array(select due.id from due))
+                            returning d.tenant_id, d.id, d.claim, d.message_id, d.endpoint_id, d.next_attempt_at)
+                        select c.id, c.claim, c.message_id, e.url, m.body, m.trace, c.next_attempt_at,
+                               array(select s.id || ' ' || encode(s.sealed, 'base64') from signing_secret s
+                                      where s.tenant_id = c.tenant_id and s.endpoint_id = c.endpoint_id
+                                        and (s.expires_at is null or s.expires_at > now())
+                                      order by s.id desc) as secrets
+                          from claimed c
+                         cross join lateral (
+                               select url from endpoint
+                                where tenant_id = c.tenant_id and id = c.endpoint_id offset 0) e
+                         cross join lateral (
+                               select body, trace from message
+                                where tenant_id = c.tenant_id and id = c.message_id offset 0) m
                         """)
                 .param("most", most)
                 .param("perEndpoint", perEndpoint)
