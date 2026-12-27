@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.stream.IntStream;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpMethod;
@@ -106,6 +107,13 @@ class MessageTest {
                 .containsOnly(responses.getFirst().body());
         awaitState(client, responses.getFirst().text("id"), "DELIVERED");
         assertThat(carrier.jobs(url)).hasSize(1);
+
+        // The members of an object have no order.
+        String[] same = {"{\"a\": 1, \"b\": {\"c\": 2, \"d\": 3}}", "{\"b\": {\"d\": 3, \"c\": 2}, \"a\": 1}"};
+        assertThat(Stream.of(same)
+                        .map(data -> client.send("order-9", "{\"type\": \"order.paid\", \"data\": " + data + "}"))
+                        .map(Response::status))
+                .containsExactly(202, 200);
 
         Map<String, Object> changed = Map.of("type", "order.paid", "data", Map.of("order", 8));
         assertThat(client.send("order-7", changed).problem(422)).isEqualTo("idempotency_key_reused");

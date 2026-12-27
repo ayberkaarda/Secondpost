@@ -173,6 +173,7 @@ class Courier {
     private static Failure failure(Exception e) {
         return switch (e) {
             case Gate.ForbiddenAddressException _ -> Failure.FORBIDDEN_ADDRESS;
+            case Gate.SlowNameException _ -> Failure.TIMEOUT;
             case UnknownHostException _ -> Failure.UNKNOWN_HOST;
             case ConnectTimeoutException _ -> Failure.TIMEOUT;
             case java.net.SocketTimeoutException _ -> Failure.TIMEOUT;

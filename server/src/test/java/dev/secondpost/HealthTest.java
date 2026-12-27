@@ -5,6 +5,7 @@ import static org.awaitility.Awaitility.await;
 
 import dev.secondpost.Api.Client;
 import dev.secondpost.domain.Job;
+import dev.secondpost.domain.Outcome;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -156,6 +157,46 @@ class HealthTest {
                         .filter(url -> url.equals(slow) || url.equals(quick))
                         .limit(5))
                 .contains(quick);
+    }
+
+    @Test
+    void aFailureFromBeforeTheLastSuccessSaysNothing() {
+        Client client = api.tenant();
+        String url = url();
+        String id = client.endpoint("order.paid", url);
+        carrier.answer(url, _ -> null);
+        send(client, 2);
+        await().until(() -> carrier.jobs(url).size() == 2);
+        Outcome old = FakeCarrier.status(carrier.jobs(url).getFirst(), 500);
+        carrier.report(new Outcome(
+                carrier.jobs(url).get(1).delivery(), 1, old.sentAt().plusSeconds(1), 5, 200, null, "", 0, Map.of()));
+        await().until(() ->
+                endpoint(client, id).path("state").asString().equals("HEALTHY") && count(client, "DELIVERED") == 1);
+        carrier.report(old);
+        await().until(() -> count(client, "RETRYING") == 1);
+        assertThat(endpoint(client, id).path("state").asString()).isEqualTo("HEALTHY");
+    }
+
+    /** What was with a carrier when it was disabled is not swept, and must not go out again after enabling. */
+    @Test
+    void enablingDoesNotSendWhatWaitedBefore() {
+        Client client = api.tenant();
+        String url = url();
+        String id = client.endpoint("order.paid", url);
+        carrier.answer(url, _ -> null);
+        send(client, 6);
+        await().until(() -> carrier.jobs(url).size() == 4);
+        Infrastructure.admin()
+                .sql("update endpoint set disabled_at = now() where id = :id")
+                .param("id", id)
+                .update();
+        client.send(HttpMethod.POST, "/v1/endpoints/" + id + "/enable", null).expect(200);
+        assertThat(count(client, "FAILED")).isEqualTo(6);
+        // An outcome of before still counts if it is good.
+        carrier.report(FakeCarrier.status(carrier.jobs(url).getFirst(), 200));
+        await().until(() -> count(client, "DELIVERED") == 1);
+        assertThat(count(client, "FAILED")).isEqualTo(5);
+        assertThat(carrier.jobs(url)).hasSize(4);
     }
 
     @Test

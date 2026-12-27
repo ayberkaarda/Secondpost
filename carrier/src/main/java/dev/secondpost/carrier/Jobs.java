@@ -77,6 +77,10 @@ class Jobs {
             LOG.error("Dropped a job that cannot be read; its lease will end", e);
             return CompletableFuture.completedFuture(null);
         }
+        if (job == null || job.delivery() == null || job.until() == null) {
+            LOG.error("Dropped a job that is not complete; its lease will end");
+            return CompletableFuture.completedFuture(null);
+        }
         if (Instant.now().isAfter(job.until())) {
             // It waited too long in the queue, and somebody else may have it already.
             LOG.warn("Dropped a job of delivery {} whose time is over", job.delivery());

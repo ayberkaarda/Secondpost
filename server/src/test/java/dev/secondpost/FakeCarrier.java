@@ -1,5 +1,7 @@
 package dev.secondpost;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
+
 import dev.secondpost.domain.Job;
 import dev.secondpost.domain.Outcome;
 import dev.secondpost.domain.Outcome.Failure;
@@ -50,6 +52,11 @@ public class FakeCarrier {
         rabbit.send(
                 Outcome.QUEUE,
                 MessageBuilder.withBody(json.writeValueAsBytes(text)).build());
+    }
+
+    /** Sends something that is no outcome. */
+    public void reportText(String text) {
+        rabbit.send(Outcome.QUEUE, MessageBuilder.withBody(text.getBytes(UTF_8)).build());
     }
 
     /** @param answer the outcome, or null as if the carrier had died */

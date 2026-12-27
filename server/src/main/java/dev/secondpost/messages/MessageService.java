@@ -16,6 +16,7 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
+import tools.jackson.databind.cfg.JsonNodeFeature;
 import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
@@ -36,6 +37,7 @@ class MessageService {
     private final Tenancy tenancy;
     private final JdbcClient jdbc;
     private final JsonMapper json;
+    private final JsonMapper sorted;
     private final Clock clock;
     private final CurrentTrace trace;
 
@@ -44,6 +46,8 @@ class MessageService {
         this.tenancy = tenancy;
         this.jdbc = jdbc;
         this.json = json;
+        this.sorted =
+                json.rebuild().enable(JsonNodeFeature.WRITE_PROPERTIES_SORTED).build();
         this.clock = clock;
     }
 
@@ -162,9 +166,11 @@ class MessageService {
         return earlier.message();
     }
 
-    private static byte[] fingerprint(String type, ObjectNode data) {
+    /** The members of an object have no order, so another one is the same event. */
+    private byte[] fingerprint(String type, ObjectNode data) {
         try {
-            return MessageDigest.getInstance("SHA-256").digest((type + "\n" + data).getBytes(StandardCharsets.UTF_8));
+            return MessageDigest.getInstance("SHA-256")
+                    .digest((type + "\n" + sorted.writeValueAsString(data)).getBytes(StandardCharsets.UTF_8));
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }
