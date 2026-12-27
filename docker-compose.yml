@@ -36,6 +36,17 @@ services:
       start_period: 40s
       retries: 20
 
+  # Counts requests for the rate limits. If it is away nothing is limited.
+  redis:
+    image: redis:8.12.2-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+    networks: [inside]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   # Applies the migrations and exits. Only this container and the next one know the password of the schema owner.
   migrate:
     image: secondpost-server
@@ -74,6 +85,7 @@ services:
       SECONDPOST_DB_PASSWORD: ${SECONDPOST_DB_APP_PASSWORD:-app-change-me}
       SECONDPOST_DB_DISPATCH_PASSWORD: ${SECONDPOST_DB_DISPATCH_PASSWORD:-dispatch-change-me}
       SECONDPOST_RABBIT: amqp://secondpost:${SECONDPOST_RABBIT_PASSWORD:-rabbit-change-me}@rabbitmq:5672
+      SECONDPOST_REDIS: redis://redis:6379
       # The receiver of the demo has no certificate.
       SECONDPOST_ALLOW_HTTP: "true"
       # Seals the signing secrets. Make your own: openssl rand -base64 32
