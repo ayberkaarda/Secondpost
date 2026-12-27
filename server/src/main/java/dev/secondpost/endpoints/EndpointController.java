@@ -39,7 +39,14 @@ class EndpointController {
             Set<@NotNull @Size(max = 100) @Pattern(regexp = EventTypes.NAME) String> eventTypes) {}
 
     /** @param secret signs the requests to the endpoint, and is shown only now */
-    record CreatedEndpoint(Endpoint endpoint, String secret) {}
+    record CreatedEndpoint(Endpoint endpoint, String secret) {
+
+        /** Without the secret, in case somebody logs it. Spring does at level DEBUG. */
+        @Override
+        public String toString() {
+            return "endpoint " + endpoint.id();
+        }
+    }
 
     record SecretList(List<SecretView> items) {}
 
@@ -47,7 +54,14 @@ class EndpointController {
     record RotateRequest(@NotNull @Min(0) @Max(168) Integer overlapHours) {}
 
     /** The only answer with the new secret. */
-    record NewSecret(String secret) {}
+    record NewSecret(String secret) {
+
+        /** Without the secret, in case somebody logs it. Spring does at level DEBUG. */
+        @Override
+        public String toString() {
+            return "new secret";
+        }
+    }
 
     record EndpointList(List<Endpoint> items) {}
 
