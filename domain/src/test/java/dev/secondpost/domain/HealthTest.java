@@ -28,7 +28,20 @@ class HealthTest {
     }
 
     private static Health after(Health health, Outcome outcome, int second) {
-        return health.after(outcome, START.plusSeconds(second), POLICY);
+        Instant now = START.plusSeconds(second);
+        return health.after(
+                new Outcome(
+                        outcome.delivery(),
+                        outcome.claim(),
+                        now,
+                        outcome.millis(),
+                        outcome.status(),
+                        outcome.failure(),
+                        "",
+                        0,
+                        Map.of()),
+                now,
+                POLICY);
     }
 
     @Test
@@ -40,6 +53,8 @@ class HealthTest {
         assertThat(health.probeAt()).isEqualTo(START.plusSeconds(62));
         // These were on their way when it broke. They do not count as probes.
         assertThat(after(health, silence(), 10)).isEqualTo(health);
+        // Nor does this one, although its outcome had to wait until a probe was due.
+        assertThat(health.after(silence(), START.plusSeconds(63), POLICY)).isEqualTo(health);
         int now = 62;
         for (int minutes : new int[] {2, 4, 5, 5}) {
             health = after(health, silence(), now);

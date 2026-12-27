@@ -9,13 +9,14 @@ An endpoint that hangs holds each request for 15 seconds. With enough messages f
 ## Decision
 
 - **An endpoint has 20 places and a tenant 200.** A delivery that has no place stays in PostgreSQL, where waiting costs nothing.
-- **Tenants take turns, and so do the endpoints of a tenant.** The schedule asks each endpoint for its oldest deliveries and deals them out in rounds. A tenant with one message is served in the first round, whatever the others have waiting.
+- **Tenants take turns, and so do the endpoints of a tenant.** The schedule asks each endpoint for its oldest deliveries and deals them out in rounds. Whoever has the fewest requests under way comes first, so a tenant with one message does not wait behind the long queues of others, however many tenants have one.
 - **One instance at a time hands deliveries out,** with an advisory lock for that moment. Counting places only works if nobody else is taking them.
 - **After five requests in a row without an answer only probes are sent,** one after 1, 2, 4, 8 and then every 15 minutes. The other deliveries are held and use up no attempts. The first answer of any kind ends this.
 - **An error is an answer.** An endpoint that says 500 needs a place for some milliseconds, so its messages keep their schedule. Holding them back would only hide the errors from its owner.
-- **After 72 hours without a success an endpoint is disabled.** What waits for it fails, and so does what comes later, so that everything can be replayed once it works. Deleting it instead would lose events without a trace.
+- **After 72 hours without a success an endpoint is disabled.** What waits for it fails, and so does what comes later, so that everything can be replayed once it works. Deleting it instead would lose events without a trace. Enabling it does not send anything that waited before.
 - **The tenant is told** in `GET /v1/notifications`, and with the event `secondpost.endpoint.disabled` if it subscribes another endpoint to that.
-- **Results are written in batches,** up to 100 in one transaction. The health of an endpoint is written only if it changes, and otherwise once a second. With a transaction for each result, all results of a busy endpoint wait for the same row, and the results of healthy endpoints wait behind them.
+- **Results are written in batches,** up to 100 in one transaction. The health of an endpoint is written afterwards, in a short transaction of its own that does not wait for the disk. All results of a busy endpoint need this one row, so whoever holds it for longer makes them wait, and the results of healthy endpoints behind them.
+- **Results that come late do not change what is known.** A failure from before the last success says nothing about the endpoint, and one from before the break is not a probe.
 - **All of this is in PostgreSQL,** next to the schedule. The rules themselves are the class `Health` in `domain`.
 
 ## Alternatives

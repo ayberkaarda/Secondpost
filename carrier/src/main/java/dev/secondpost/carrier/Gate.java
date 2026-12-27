@@ -1,6 +1,7 @@
 package dev.secondpost.carrier;
 
 import dev.secondpost.domain.PublicAddress;
+import jakarta.annotation.PreDestroy;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -8,8 +9,15 @@ import java.net.Proxy;
 import java.net.Socket;
 import java.net.SocketAddress;
 import java.net.UnknownHostException;
+import java.time.Duration;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import org.apache.hc.client5.http.DnsResolver;
 import org.apache.hc.client5.http.SystemDefaultDnsResolver;
 import org.springframework.stereotype.Component;
@@ -31,17 +39,34 @@ class Gate {
         }
     }
 
+    /** Nobody said in time which address the name has. */
+    static final class SlowNameException extends UnknownHostException {
+
+        private static final long serialVersionUID = 1L;
+
+        SlowNameException(String name) {
+            super("No address in time for " + name);
+        }
+    }
+
     private final Set<String> internalHosts;
+    private final Duration patience;
+    /** Threads of the system: a lookup blocks its thread in native code, where nothing can interrupt it. */
+    private final ExecutorService lookups = Executors.newCachedThreadPool(
+            Thread.ofPlatform().daemon().name("lookup-", 0).factory());
+
     private final DnsResolver names;
     /** The host of the job that this thread works on. */
     private final ThreadLocal<String> host = new ThreadLocal<>();
 
     @org.springframework.beans.factory.annotation.Autowired
     Gate(CarrierProperties properties) {
-        this(properties.internalHosts(), SystemDefaultDnsResolver.INSTANCE);
+        this(properties.internalHosts(), SystemDefaultDnsResolver.INSTANCE, properties.connectTimeout());
     }
 
-    Gate(Set<String> internalHosts, DnsResolver names) {
+    /** @param patience how long to wait for the addresses of a name */
+    Gate(Set<String> internalHosts, DnsResolver names, Duration patience) {
+        this.patience = patience;
         this.internalHosts = Set.copyOf(internalHosts);
         this.names = names;
     }
@@ -66,7 +91,7 @@ class Gate {
         return new DnsResolver() {
             @Override
             public InetAddress[] resolve(String name) throws UnknownHostException {
-                InetAddress[] addresses = names.resolve(name);
+                InetAddress[] addresses = lookUp(name);
                 for (InetAddress address : addresses) {
                     check(address);
                 }
@@ -78,6 +103,29 @@ class Gate {
                 return names.resolveCanonicalHostname(name);
             }
         };
+    }
+
+    /** The system may take much longer than a whole request, and whoever owns the name decides about that. */
+    private InetAddress[] lookUp(String name) throws UnknownHostException {
+        Future<InetAddress[]> lookup = lookups.submit(() -> names.resolve(name));
+        try {
+            return lookup.get(patience.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            throw new SlowNameException(name);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new SlowNameException(name);
+        } catch (ExecutionException e) {
+            if (e.getCause() instanceof UnknownHostException unknown) {
+                throw unknown;
+            }
+            throw new IllegalStateException(e.getCause());
+        }
+    }
+
+    @PreDestroy
+    void close() {
+        lookups.shutdownNow();
     }
 
     /** The last word: every connection goes through here. */

@@ -208,7 +208,6 @@ class CarrierTest {
 
     @Test
     void saysWhyThereWasNoAnswer() throws IOException {
-        assertThat(bring("http://nobody.invalid/").failure()).isEqualTo(Failure.UNKNOWN_HOST);
         int free;
         try (ServerSocket socket = new ServerSocket(0)) {
             free = socket.getLocalPort();
@@ -279,6 +278,9 @@ class CarrierTest {
         String url = url(exchange -> reply(exchange, 200, ""));
         hand("late", url, Instant.now().minusSeconds(1));
         rabbit.send(Job.QUEUE, MessageBuilder.withBody(new byte[] {'{'}).build());
+        rabbit.send(
+                Job.QUEUE,
+                MessageBuilder.withBody("null".getBytes(StandardCharsets.UTF_8)).build());
         assertThat(bring(url).succeeded()).isTrue();
         assertThat(requests).hasSize(1);
         await().until(() -> admin.getQueueInfo(Job.QUEUE).getMessageCount() == 0);

@@ -91,7 +91,8 @@ class Endpoints {
     Endpoint replace(long tenant, String id, String url, String description, Set<String> types) {
         String address = checked(url);
         return tenancy.write(tenant, () -> {
-            // What is known is about the old address. Before the endpoint, because outcomes lock in this order.
+            lock(tenant, id);
+            // What is known is about the old address.
             jdbc.sql("""
                             delete from endpoint_health h using endpoint e
                              where h.tenant_id = :tenant and h.endpoint_id = :id
@@ -101,7 +102,7 @@ class Endpoints {
                     .param("id", id)
                     .param("url", address)
                     .update();
-            int changed = jdbc.sql("""
+            jdbc.sql("""
                             update endpoint set url = :url, description = :description
                              where tenant_id = :tenant and id = :id and deleted_at is null
                             """)
@@ -110,9 +111,6 @@ class Endpoints {
                     .param("tenant", tenant)
                     .param("id", id)
                     .update();
-            if (changed == 0) {
-                throw ApiException.notFound("endpoint", id);
-            }
             jdbc.sql("delete from subscription where tenant_id = :tenant and endpoint_id = :id")
                     .param("tenant", tenant)
                     .param("id", id)
@@ -125,7 +123,10 @@ class Endpoints {
     /** Sends to it again, as if it were new. Deliveries that failed stay failed until somebody replays them. */
     Endpoint enable(long tenant, String id) {
         return tenancy.write(tenant, () -> {
+            lock(tenant, id);
             if (find(tenant, id).state() == EndpointState.DISABLED) {
+                // What the schedule has not ended yet. Nobody expects these to go out now.
+                end(tenant, id, "FAILED");
                 jdbc.sql("delete from endpoint_health where tenant_id = :tenant and endpoint_id = :id")
                         .param("tenant", tenant)
                         .param("id", id)
@@ -142,22 +143,45 @@ class Endpoints {
     /** Nothing more is sent to it. A request that is on its way is not called back. */
     void delete(long tenant, String id) {
         tenancy.write(tenant, () -> {
-            int deleted = jdbc.sql("""
+            lock(tenant, id);
+            jdbc.sql("""
                             update endpoint set deleted_at = now()
                              where tenant_id = :tenant and id = :id and deleted_at is null
                             """).param("tenant", tenant).param("id", id).update();
-            if (deleted == 0) {
-                throw ApiException.notFound("endpoint", id);
-            }
             jdbc.sql("delete from subscription where tenant_id = :tenant and endpoint_id = :id")
                     .param("tenant", tenant)
                     .param("id", id)
                     .update();
-            return jdbc.sql("""
-                            update delivery set state = 'CANCELLED', next_attempt_at = null, done_at = now()
-                             where tenant_id = :tenant and endpoint_id = :id and next_attempt_at is not null
-                            """).param("tenant", tenant).param("id", id).update();
+            return end(tenant, id, "CANCELLED");
         });
+    }
+
+    /** First of all, so that nobody who changes an endpoint waits for another one in a circle. */
+    private void lock(long tenant, String id) {
+        var _ = jdbc.sql("""
+                        select 1 from endpoint where tenant_id = :tenant and id = :id and deleted_at is null
+                           for no key update
+                        """)
+                .param("tenant", tenant)
+                .param("id", id)
+                .query(Integer.class)
+                .optional()
+                .orElseThrow(() -> ApiException.notFound("endpoint", id));
+    }
+
+    /** Ends all deliveries that wait. They are locked in the same order as by those who record outcomes. */
+    private int end(long tenant, String id, String state) {
+        return jdbc.sql("""
+                        update delivery set state = :state, next_attempt_at = null, done_at = now()
+                         where id = any (array(
+                               select d.id from delivery d
+                                where d.tenant_id = :tenant and d.endpoint_id = :id and d.next_attempt_at is not null
+                                order by d.id collate "C" for update))
+                        """)
+                .param("state", state)
+                .param("tenant", tenant)
+                .param("id", id)
+                .update();
     }
 
     List<Endpoint> list(long tenant) {

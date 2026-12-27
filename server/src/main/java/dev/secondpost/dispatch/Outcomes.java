@@ -1,7 +1,9 @@
 package dev.secondpost.dispatch;
 
 import dev.secondpost.dispatch.DeliveryStore.Open;
+import dev.secondpost.dispatch.HealthStore.Disabled;
 import dev.secondpost.dispatch.HealthStore.Endpoint;
+import dev.secondpost.dispatch.HealthStore.Known;
 import dev.secondpost.domain.Health;
 import dev.secondpost.domain.HealthPolicy;
 import dev.secondpost.domain.Outcome;
@@ -12,19 +14,22 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.TreeMap;
 import java.util.concurrent.ThreadLocalRandom;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.NonTransientDataAccessException;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.core.JacksonException;
@@ -86,7 +91,15 @@ class Outcomes {
         List<Outcome> outcomes = new ArrayList<>();
         for (Message message : messages) {
             try {
-                outcomes.add(json.readValue(message.getBody(), Outcome.class));
+                Outcome outcome = json.readValue(message.getBody(), Outcome.class);
+                if (outcome == null
+                        || outcome.delivery() == null
+                        || outcome.sentAt() == null
+                        || outcome.excerpt() == null) {
+                    LOG.error("Dropped an outcome that is not complete; the delivery is sent again later");
+                } else {
+                    outcomes.add(outcome);
+                }
             } catch (JacksonException e) {
                 LOG.error("Dropped an outcome that cannot be read; the delivery is sent again later", e);
             }
@@ -116,13 +129,13 @@ class Outcomes {
 
     /** Safe to call twice, late, and in any order. */
     private void record(List<Outcome> outcomes) {
-        // Everybody locks deliveries in the same order, and endpoints after them.
+        // Everybody locks deliveries in the same order.
         List<Outcome> sorted = outcomes.stream()
                 .sorted(Comparator.comparing(Outcome::delivery).thenComparingInt(Outcome::claim))
                 .toList();
         List<Runnable> counted = new ArrayList<>();
+        Map<Endpoint, List<Outcome>> byEndpoint = new HashMap<>();
         transaction.executeWithoutResult(_ -> {
-            Map<Endpoint, List<Outcome>> byEndpoint = new TreeMap<>();
             for (Outcome outcome : sorted) {
                 Optional<Open> found = store.lock(outcome.delivery());
                 String headers = json.writeValueAsString(outcome.headers() == null ? Map.of() : outcome.headers());
@@ -136,46 +149,80 @@ class Outcomes {
                         .computeIfAbsent(new Endpoint(delivery.tenant(), delivery.endpoint()), _ -> new ArrayList<>())
                         .add(outcome);
             }
-            byEndpoint.forEach(this::judge);
         });
         counted.forEach(Runnable::run);
+        byEndpoint.forEach((endpoint, news) -> {
+            try {
+                transaction.executeWithoutResult(_ -> judge(endpoint, news));
+            } catch (DataAccessException | CannotCreateTransactionException e) {
+                // The outcomes are safe, and the next ones say how the endpoint is doing.
+                LOG.warn("Could not store the health of endpoint {}: {}", endpoint.id(), e.getMessage());
+            }
+        });
     }
 
     private void move(Open delivery, Outcome outcome) {
         boolean replay = delivery.isReplay(outcome.claim());
         store.count(outcome.delivery(), replay);
+        if (delivery.isOpen() && delivery.isBeforeReplay(outcome.claim())) {
+            // Somebody has asked for another one since, and gets it.
+            return;
+        }
+        Optional<Duration> wait = replay
+                ? Optional.empty()
+                : retries.after(
+                        delivery.tries() + 1, ThreadLocalRandom.current().nextDouble());
         if (outcome.succeeded()) {
             // Also if it is late: the endpoint has the message, so nobody has to send it again.
             if (!delivery.state().equals("DELIVERED")) {
                 store.finish(outcome.delivery(), "DELIVERED");
             }
+        } else if (delivery.isOpen() && wait.isEmpty()) {
+            // Also if it is late. Otherwise one whose outcomes are always late would be sent forever.
+            store.finish(outcome.delivery(), "FAILED");
         } else if (delivery.state().equals("SENDING") && delivery.claim() == outcome.claim()) {
-            Optional<Duration> wait = replay
-                    ? Optional.empty()
-                    : retries.after(
-                            delivery.tries() + 1, ThreadLocalRandom.current().nextDouble());
-            wait.ifPresentOrElse(
-                    time -> store.retry(outcome.delivery(), time), () -> store.finish(outcome.delivery(), "FAILED"));
+            wait.ifPresent(time -> store.retry(outcome.delivery(), time));
         }
     }
 
     /** Every attempt says something about the endpoint, also a replay and one that is late. */
     private void judge(Endpoint endpoint, List<Outcome> outcomes) {
         Instant now = clock.instant();
-        if (healths.isOldNews(endpoint, outcomes, now, policy)) {
+        Known known = healths.lock(endpoint);
+        // A failure from before the last success says nothing any more, even if it arrives now.
+        List<Outcome> inOrder = outcomes.stream()
+                .filter(outcome -> outcome.succeeded()
+                        || known.lastSuccess() == null
+                        || end(outcome).isAfter(known.lastSuccess()))
+                .sorted(Comparator.comparing(Outcomes::end))
+                .toList();
+        if (inOrder.isEmpty()) {
             return;
         }
-        List<Outcome> inOrder = outcomes.stream()
-                .sorted(Comparator.comparing(outcome -> outcome.sentAt().plusMillis(outcome.millis())))
-                .toList();
-        Health health = healths.lock(endpoint);
+        Health health = known.health();
         for (Outcome outcome : inOrder) {
             health = health.after(outcome, now, policy);
         }
         healths.save(endpoint, health, inOrder);
-        if (health.isHopeless(now, policy) && healths.disable(endpoint)) {
-            LOG.info("Disabled endpoint {}, which has failed since {}", endpoint.id(), health.failingSince());
-            notices.disabled(endpoint.tenant(), endpoint.id(), health.failingSince());
+    }
+
+    private static Instant end(Outcome outcome) {
+        return outcome.sentAt().plusMillis(outcome.millis());
+    }
+
+    /** Not where the outcomes are recorded: a change of the endpoint may be going on, and this can wait for it. */
+    @Scheduled(fixedDelayString = "${secondpost.dispatch.sweep}")
+    void disable() {
+        try {
+            transaction.executeWithoutResult(_ -> {
+                for (Disabled one : healths.disable(policy.disableAfter())) {
+                    Endpoint endpoint = one.endpoint();
+                    LOG.info("Disabled endpoint {}, which has failed since {}", endpoint.id(), one.failingSince());
+                    notices.disabled(endpoint.tenant(), endpoint.id(), one.failingSince());
+                }
+            });
+        } catch (DataAccessException | CannotCreateTransactionException e) {
+            LOG.warn("Could not disable endpoints, will try again: {}", e.getMessage());
         }
     }
 }

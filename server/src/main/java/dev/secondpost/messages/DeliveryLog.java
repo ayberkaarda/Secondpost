@@ -74,7 +74,11 @@ class DeliveryLog {
               left join endpoint_health h on h.tenant_id = d.tenant_id and h.endpoint_id = d.endpoint_id
              cross join lateral (
                    select coalesce(d.state in ('QUEUED', 'RETRYING') and d.next_attempt_at < h.probe_at, false) as held)
-              left join attempt a on a.tenant_id = d.tenant_id and a.delivery_id = d.id and a.number = d.attempts
+              left join lateral (
+                   -- Not the one that was recorded last: an outcome can be late.
+                   select sent_at, status, failure from attempt
+                    where tenant_id = d.tenant_id and delivery_id = d.id
+                    order by claim desc, sent_at desc limit 1) a on true
              where d.tenant_id = :tenant
             """;
 

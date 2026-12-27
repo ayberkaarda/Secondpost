@@ -1,10 +1,10 @@
 package dev.secondpost.dispatch;
 
 import dev.secondpost.domain.Health;
-import dev.secondpost.domain.HealthPolicy;
 import dev.secondpost.domain.Outcome;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -25,53 +25,41 @@ class HealthStore {
         this.jdbc = jdbc;
     }
 
-    /** An endpoint of a tenant. In the order in which they are locked. */
-    record Endpoint(long tenant, String id) implements Comparable<Endpoint> {
+    record Endpoint(long tenant, String id) {}
 
-        @Override
-        public int compareTo(Endpoint other) {
-            return id.compareTo(other.id);
-        }
-    }
+    /** @param lastSuccess when the last request that succeeded began, or null */
+    record Known(Health health, @Nullable Instant lastSuccess) {}
 
-    private static final String SELECT = """
-            select failing_since, silent, open_since, probe_at, probes from endpoint_health
-             where tenant_id = :tenant and endpoint_id = :endpoint
-            """;
+    record Disabled(Endpoint endpoint, Instant failingSince) {}
 
     /**
-     * Whether these outcomes would change nothing that matters: the endpoint is known to be good or known to answer with
-     * errors, and that was written down less than a second ago. Without this, all outcomes of a busy endpoint would wait
-     * for each other.
+     * Locks the row until the transaction ends. Must be called in a transaction that does nothing else: all outcomes of
+     * an endpoint wait for this one row.
      */
-    boolean isOldNews(Endpoint endpoint, List<Outcome> outcomes, Instant now, HealthPolicy policy) {
-        Optional<Health> recent = jdbc.sql(SELECT + " and last_attempt_at > now() - interval '1 second'")
-                .param("tenant", endpoint.tenant())
-                .param("endpoint", endpoint.id())
-                .query((rs, _) -> health(rs))
-                .optional();
-        if (recent.isEmpty() || recent.get().isHopeless(now, policy)) {
-            return false;
-        }
-        Health health = recent.get();
-        return outcomes.stream()
-                .allMatch(outcome -> health.after(outcome, now, policy).equals(health));
+    Known lock(Endpoint endpoint) {
+        // Does not wait for the disk with the lock in its hands. What a crash loses, the next outcome says again.
+        jdbc.sql("set local synchronous_commit = off").update();
+        return find(endpoint).orElseGet(() -> {
+            jdbc.sql("""
+                            insert into endpoint_health (tenant_id, endpoint_id) values (:tenant, :endpoint)
+                            on conflict do nothing
+                            """)
+                    .param("tenant", endpoint.tenant())
+                    .param("endpoint", endpoint.id())
+                    .update();
+            return find(endpoint).orElseThrow();
+        });
     }
 
-    /** Locks the row until the transaction ends. */
-    Health lock(Endpoint endpoint) {
-        jdbc.sql("""
-                        insert into endpoint_health (tenant_id, endpoint_id) values (:tenant, :endpoint)
-                        on conflict do nothing
+    private Optional<Known> find(Endpoint endpoint) {
+        return jdbc.sql("""
+                        select last_success_at, failing_since, silent, open_since, probe_at, probes from endpoint_health
+                         where tenant_id = :tenant and endpoint_id = :endpoint for update
                         """)
                 .param("tenant", endpoint.tenant())
                 .param("endpoint", endpoint.id())
-                .update();
-        return jdbc.sql(SELECT + " for update")
-                .param("tenant", endpoint.tenant())
-                .param("endpoint", endpoint.id())
-                .query((rs, _) -> health(rs))
-                .single();
+                .query((rs, _) -> new Known(health(rs), instant(rs, "last_success_at")))
+                .optional();
     }
 
     private static Health health(ResultSet rs) throws SQLException {
@@ -115,18 +103,21 @@ class HealthStore {
                 .update();
     }
 
-    /** False if somebody else has done it, or is changing the endpoint now. Then the next failure tries again. */
-    boolean disable(Endpoint endpoint) {
+    /** Those that failed again after they had failed for that long. */
+    List<Disabled> disable(Duration after) {
         return jdbc.sql("""
-                        update endpoint set disabled_at = now() where id in (
-                            select id from endpoint
-                             where tenant_id = :tenant and id = :endpoint and disabled_at is null and deleted_at is null
-                               for no key update skip locked)
+                        update endpoint e set disabled_at = now() from endpoint_health h
+                         where h.tenant_id = e.tenant_id and h.endpoint_id = e.id
+                           and e.disabled_at is null and e.deleted_at is null
+                           and h.failing_since <= now() - :after * interval '1 ms'
+                           and h.last_attempt_at >= h.failing_since + :after * interval '1 ms'
+                        returning e.tenant_id, e.id, h.failing_since
                         """)
-                        .param("tenant", endpoint.tenant())
-                        .param("endpoint", endpoint.id())
-                        .update()
-                == 1;
+                .param("after", after.toMillis())
+                .query((rs, _) -> new Disabled(
+                        new Endpoint(rs.getLong("tenant_id"), rs.getString("id")),
+                        rs.getObject("failing_since", OffsetDateTime.class).toInstant()))
+                .list();
     }
 
     private static @Nullable OffsetDateTime at(@Nullable Instant instant) {

@@ -76,6 +76,8 @@ secondpost:
     count: 15s
     batch: 200
     lease: 60s
+    # The timeout of the carriers is 15 seconds.
+    request: 20s
     listeners: 4
     # Requests at the same time.
     per-endpoint: ${SECONDPOST_PER_ENDPOINT:20}
