@@ -16,6 +16,15 @@ class HookControllerTest {
     MockMvcTester mvc;
 
     @Test
+    void anEndpointWithASecretTakesOnlySignedRequests() {
+        String secret = "whsec_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
+        assertThat(mvc.put().uri("/hooks/signed/secret").content(secret)).hasStatus(204);
+        assertThat(mvc.post().uri("/hooks/signed").header("Webhook-Id", "msg_1").content("{}"))
+                .hasStatus(401);
+        assertThat(mvc.get().uri("/received/signed")).bodyJson().isEqualTo("[]");
+    }
+
+    @Test
     void answersAsTheAddressSaysAndRemembers() {
         assertThat(mvc.post()
                         .uri("/hooks/crm?status=503")

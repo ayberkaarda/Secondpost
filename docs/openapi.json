@@ -372,7 +372,57 @@
             "content" : {
               "*/*" : {
                 "schema" : {
-                  "$ref" : "#/components/schemas/Endpoint"
+                  "$ref" : "#/components/schemas/CreatedEndpoint"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "The request was refused",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/endpoints/{id}/secrets/rotate" : {
+      "post" : {
+        "tags" : [
+          "endpoint-controller"
+        ],
+        "operationId" : "rotate",
+        "parameters" : [
+          {
+            "name" : "id",
+            "in" : "path",
+            "required" : true,
+            "schema" : {
+              "type" : "string"
+            }
+          }
+        ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/RotateRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "201" : {
+            "description" : "Created",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/NewSecret"
                 }
               }
             }
@@ -609,6 +659,46 @@
               "*/*" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/EventTypeList"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "The request was refused",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/endpoints/{id}/secrets" : {
+      "get" : {
+        "tags" : [
+          "endpoint-controller"
+        ],
+        "operationId" : "secrets",
+        "parameters" : [
+          {
+            "name" : "id",
+            "in" : "path",
+            "required" : true,
+            "schema" : {
+              "type" : "string"
+            }
+          }
+        ],
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/SecretList"
                 }
               }
             }
@@ -989,6 +1079,46 @@
           "secret"
         ]
       },
+      "CreatedEndpoint" : {
+        "type" : "object",
+        "properties" : {
+          "endpoint" : {
+            "$ref" : "#/components/schemas/Endpoint"
+          },
+          "secret" : {
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "endpoint",
+          "secret"
+        ]
+      },
+      "RotateRequest" : {
+        "type" : "object",
+        "properties" : {
+          "overlapHours" : {
+            "type" : "integer",
+            "format" : "int32",
+            "maximum" : 168,
+            "minimum" : 0
+          }
+        },
+        "required" : [
+          "overlapHours"
+        ]
+      },
+      "NewSecret" : {
+        "type" : "object",
+        "properties" : {
+          "secret" : {
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "secret"
+        ]
+      },
       "RangeRequest" : {
         "type" : "object",
         "properties" : {
@@ -1231,6 +1361,48 @@
         },
         "required" : [
           "items"
+        ]
+      },
+      "SecretList" : {
+        "type" : "object",
+        "properties" : {
+          "items" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/SecretView"
+            }
+          }
+        },
+        "required" : [
+          "items"
+        ]
+      },
+      "SecretView" : {
+        "type" : "object",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "hint" : {
+            "type" : "string"
+          },
+          "createdAt" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "expiresAt" : {
+            "type" : [
+              "string",
+              "null"
+            ],
+            "format" : "date-time"
+          }
+        },
+        "required" : [
+          "createdAt",
+          "expiresAt",
+          "hint",
+          "id"
         ]
       },
       "RangeCount" : {

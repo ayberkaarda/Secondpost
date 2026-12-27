@@ -43,6 +43,9 @@ secondpost:
   endpoints:
     # Only for demos: customers would get their events unencrypted.
     allow-http: ${SECONDPOST_ALLOW_HTTP:false}
+  secrets:
+    # 32 random bytes in Base64: openssl rand -base64 32. To change the key put a new one in front, with a comma.
+    keys: ${SECONDPOST_SECRET_KEYS:}
   dispatch:
     username: ${SECONDPOST_DB_DISPATCH_USER:secondpost_dispatch}
     password: ${SECONDPOST_DB_DISPATCH_PASSWORD:}

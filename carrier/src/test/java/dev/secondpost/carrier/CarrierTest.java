@@ -39,7 +39,11 @@ import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest(
         webEnvironment = SpringBootTest.WebEnvironment.NONE,
-        properties = {"secondpost.carrier.timeout=2s", "secondpost.carrier.connect-timeout=1s"})
+        properties = {
+            "secondpost.carrier.timeout=2s",
+            "secondpost.carrier.connect-timeout=1s",
+            "secondpost.carrier.internal-hosts=127.0.0.1"
+        })
 class CarrierTest {
 
     @TestConfiguration(proxyBeanMethods = false)
@@ -223,6 +227,50 @@ class CarrierTest {
             assertThat(bring("http://127.0.0.1:" + noise.getLocalPort()).failure())
                     .isEqualTo(Failure.BROKEN_ANSWER);
         }
+    }
+
+    /**
+     * All of these lead to the server of this test, or to a neighbour. None may get a request. An octal 0177.0.0.1 is
+     * not here: Java reads it as 177.0.0.1, which is on the internet, and connects to just that.
+     */
+    @Test
+    void neverSpeaksToAnAddressInside() {
+        String path = url(exchange -> reply(exchange, 200, "secret")).replaceFirst("http://127.0.0.1", "");
+        for (String host : List.of(
+                "localhost",
+                "LOCALHOST",
+                "127.0.0.2",
+                "127.1",
+                "2130706433",
+                "0x7f000001",
+                "0x7f.0.0.1",
+                "017700000001",
+                "0.0.0.0",
+                "0",
+                "[::1]",
+                "[::]",
+                "[::ffff:127.0.0.1]",
+                "[::ffff:7f00:1]",
+                "[::127.0.0.1]",
+                "[64:ff9b::7f00:1]",
+                "[2002:7f00:1::]",
+                "169.254.169.254",
+                "[fd00:ec2::254]",
+                "10.0.0.1",
+                "192.168.1.1",
+                "%6cocalhost",
+                "127.0.0.1.",
+                "localhost.")) {
+            Outcome outcome = bring("http://" + host + path);
+            assertThat(outcome.failure())
+                    .as(host)
+                    .isIn(Failure.FORBIDDEN_ADDRESS, Failure.UNKNOWN_HOST, Failure.BROKEN_ANSWER);
+            assertThat(outcome.excerpt()).as(host).isEmpty();
+            assertThat(outcome.millis()).as(host).isLessThan(1_500);
+        }
+        assertThat(bring("http://localhost" + path).failure()).isEqualTo(Failure.FORBIDDEN_ADDRESS);
+        assertThat(bring("http://[::1]" + path).failure()).isEqualTo(Failure.FORBIDDEN_ADDRESS);
+        assertThat(requests).isEmpty();
     }
 
     /** Somebody else may have it already. */

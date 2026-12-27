@@ -28,7 +28,9 @@ class EndpointTest {
         client.type("order.shipped");
         String id = create(client, "https://example.com/in", "order.shipped", "order.paid")
                 .expect(201)
-                .text("id");
+                .body()
+                .at("/endpoint/id")
+                .asString();
         String path = "/v1/endpoints/" + id;
         assertThat(client.get(path).body().path("eventTypes").values())
                 .extracting(type -> type.asString())
@@ -70,6 +72,19 @@ class EndpointTest {
                         .problem(400))
                 .isEqualTo("invalid_request");
         assertThat(client.get("/v1/endpoints").body().path("items")).isEmpty();
+    }
+
+    /** Names are not looked up here. The carrier does that each time. */
+    @Test
+    void refusesAddressesThatAreClearlyInside() {
+        Client client = api.tenant();
+        client.type("order.paid");
+        for (String host : List.of("127.0.0.1", "10.1.2.3:8080", "169.254.169.254", "[::1]", "[::ffff:10.0.0.1]")) {
+            assertThat(create(client, "https://" + host + "/in", "order.paid").problem(422))
+                    .as(host)
+                    .isEqualTo("invalid_url");
+        }
+        create(client, "https://1.1.1.1/in", "order.paid").expect(201);
     }
 
     /** The transaction that accepts a message must stay small. */

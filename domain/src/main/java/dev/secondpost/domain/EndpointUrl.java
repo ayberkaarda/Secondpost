@@ -1,8 +1,11 @@
 package dev.secondpost.domain;
 
+import java.net.InetAddress;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.net.UnknownHostException;
 import java.util.Locale;
+import java.util.Optional;
 
 /**
  * The address of an endpoint as a customer wrote it. Says only whether the text can be an address. Where it leads is
@@ -40,14 +43,30 @@ public record EndpointUrl(URI uri) {
         if (uri.getRawFragment() != null) {
             throw new IllegalArgumentException("must not have a part after #");
         }
-        if (uri.getPort() == 0 || uri.getPort() > 65_535) {
-            throw new IllegalArgumentException("must have a port between 1 and 65535");
+        int port = uri.getPort();
+        // Below 1024 are mail servers and the like, which could take a request for something else.
+        if (port != -1 && port != 80 && port != 443 && (port < 1024 || port > 65_535)) {
+            throw new IllegalArgumentException("must have the port 80, 443 or one from 1024 to 65535");
         }
         return new EndpointUrl(uri);
     }
 
     public boolean isEncrypted() {
         return uri.getScheme().equalsIgnoreCase("https");
+    }
+
+    /** The address, if the host is not a name. */
+    public Optional<InetAddress> literal() {
+        String host = uri.getHost();
+        // URI has checked both forms. Other ways to write numbers do not get this far, or are names to it.
+        if (!host.startsWith("[") && !host.matches("[0-9]+(\\.[0-9]+){3}")) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(InetAddress.getByName(host));
+        } catch (UnknownHostException e) {
+            throw new IllegalArgumentException("must have a host", e);
+        }
     }
 
     @Override

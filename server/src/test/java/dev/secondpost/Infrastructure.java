@@ -110,6 +110,7 @@ public class Infrastructure {
             registry.add("secondpost.dispatch.password", () -> "dispatch");
             registry.add("secondpost.dispatch.interval", () -> "50ms");
             registry.add("secondpost.dispatch.retries.waits", () -> "150ms,150ms");
+            registry.add("secondpost.secrets.keys", () -> "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=");
             registry.add("secondpost.endpoints.allow-http", () -> "true");
             registry.add("spring.rabbitmq.addresses", Broker.CONTAINER::getAmqpUrl);
         };

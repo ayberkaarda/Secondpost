@@ -20,7 +20,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 class TenantTest {
 
     private static final List<String> TABLES =
-            List.of("api_key", "event_type", "endpoint", "subscription", "message", "delivery");
+            List.of("api_key", "event_type", "endpoint", "subscription", "message", "delivery", "signing_secret");
 
     @Autowired
     Api api;

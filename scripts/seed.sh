@@ -13,7 +13,10 @@ for type in payment.succeeded payment.failed invoice.created; do
   call PUT "/v1/event-types/$type" '{"description": ""}' > /dev/null
 done
 endpoint() { # address, description, event types
-  call POST /v1/endpoints "{\"url\": \"$RECEIVER/hooks/$1\", \"description\": \"$2\", \"eventTypes\": [$3]}" > /dev/null
+  secret=$(call POST /v1/endpoints "{\"url\": \"$RECEIVER/hooks/$1\", \"description\": \"$2\", \"eventTypes\": [$3]}" \
+    | sed 's/.*"secret":"\([^"]*\)".*/\1/')
+  # From now on this endpoint refuses what is not signed.
+  curl -sS --fail-with-body -X PUT "$RECEIVER/hooks/${1%%\?*}/secret" -H 'Content-Type: text/plain' --data "$secret"
 }
 endpoint ledger 'Takes everything' '"payment.succeeded", "payment.failed", "invoice.created"'
 endpoint 'crm?delay=1500' 'Is slow' '"invoice.created"'

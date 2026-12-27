@@ -105,10 +105,15 @@ public class Api {
 
         /** Creates an endpoint for one type of events, and the type. Returns its ID. */
         public String endpoint(String type, String url) {
+            return createdEndpoint(type, url).at("/endpoint/id").asString();
+        }
+
+        /** The same with everything that the answer says, also the secret. */
+        public JsonNode createdEndpoint(String type, String url) {
             type(type);
             return send(HttpMethod.POST, "/v1/endpoints", endpointBody(url, type))
                     .expect(201)
-                    .text("id");
+                    .body();
         }
 
         public void type(String type) {

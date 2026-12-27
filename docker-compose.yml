@@ -76,6 +76,8 @@ services:
       SECONDPOST_RABBIT: amqp://secondpost:${SECONDPOST_RABBIT_PASSWORD:-rabbit-change-me}@rabbitmq:5672
       # The receiver of the demo has no certificate.
       SECONDPOST_ALLOW_HTTP: "true"
+      # Seals the signing secrets. Make your own: openssl rand -base64 32
+      SECONDPOST_SECRET_KEYS: ${SECONDPOST_SECRET_KEYS:-ZGVtby1zZWNyZXQta2V5LWNoYW5nZS1tZS0wMTIzNDU=}
       LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
     networks: [inside, outside]
     ports:
@@ -102,6 +104,8 @@ services:
         PROGRAM: carrier
     environment:
       SECONDPOST_RABBIT: amqp://secondpost:${SECONDPOST_RABBIT_PASSWORD:-rabbit-change-me}@rabbitmq:5672
+      # The receiver of the demo is in our own network. Leave this empty in production.
+      SECONDPOST_INTERNAL_HOSTS: receiver
       LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
     networks: [jobs, outside]
     depends_on:
