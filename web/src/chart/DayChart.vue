@@ -3,7 +3,7 @@ import { computed, ref } from 'vue';
 import type { EndpointActivity } from '../api/client';
 import { clock, dayAndMinute, type Instant } from '../time';
 import { amount } from '../words';
-import { blocks, describe, midnightAt, openWord, span } from './histogram';
+import { blocks, describe, midnightAt, openWord, span, waiting } from './histogram';
 
 /** The deliveries to one endpoint in the last 24 hours: numbers, and a bar for each hour. */
 const {
@@ -23,11 +23,12 @@ const {
 }>();
 
 const numbers = computed(() => {
-    const { delivered, failed, queued, sending, retrying, held, nextAttemptAt } = activity;
+    const { delivered, failed, held, nextAttemptAt } = activity;
+    const { queued, retrying } = waiting(activity);
     const all = [
         { kind: 'delivered', count: delivered, word: 'delivered' },
         { kind: 'failed', count: failed, word: 'failed' },
-        { kind: 'queued', count: queued + sending, word: 'queued' },
+        { kind: 'queued', count: queued, word: 'queued' },
         {
             kind: 'retrying',
             count: retrying,

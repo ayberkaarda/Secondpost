@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { activity, hour } from '../test/samples';
-import { blocks, describe as say, midnightAt, openWord, peak, scaleOf, span } from './histogram';
+import { blocks, describe as say, midnightAt, openWord, peak, scaleOf, span, waiting } from './histogram';
 
 describe('the scale', () => {
   it('is the same for all charts, and each is as high as it needs to be', () => {
@@ -51,6 +51,9 @@ describe('an hour', () => {
 it('names what open deliveries wait for only if all wait for the same', () => {
   expect(openWord(activity({ held: 3 }))).toBe('held');
   expect(openWord(activity({ queued: 1, sending: 1 }))).toBe('queued');
+  // Not another word for the moment in which one of them is sent.
+  expect(openWord(activity({ retrying: 23, sending: 1 }))).toBe('retrying');
+  expect(waiting(activity({ retrying: 23, sending: 1 }))).toEqual({ queued: 0, retrying: 24 });
   expect(openWord(activity({ held: 3, retrying: 1 }))).toBe('waiting');
 });
 

@@ -109,6 +109,8 @@ button::after {
     .when {
         display: grid;
         grid-template-columns: auto auto;
+        /* The second line has its place before anything has answered. */
+        grid-auto-rows: minmax(20px, auto);
         justify-content: end;
         align-items: center;
         gap: 0 12px;

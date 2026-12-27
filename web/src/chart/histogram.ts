@@ -62,9 +62,21 @@ export function blocks(hour: HourActivity, step: number): Block[] {
     .reverse();
 }
 
+/**
+ * Being sent takes a moment. While others are retrying, it counts as that: otherwise a number for one delivery comes and
+ * goes with each attempt, and moves everything below it.
+ */
+export function waiting({ queued, sending, retrying }: EndpointActivity): {
+  queued: number;
+  retrying: number;
+} {
+  return retrying > 0 ? { queued, retrying: retrying + sending } : { queued: queued + sending, retrying };
+}
+
 /** What the open deliveries of an endpoint are waiting for, if it is the same for all. */
-export function openWord({ queued, sending, retrying, held }: EndpointActivity): string {
-  const words = [queued + sending > 0 && 'queued', retrying > 0 && 'retrying', held > 0 && 'held'];
+export function openWord(activity: EndpointActivity): string {
+  const { queued, retrying } = waiting(activity);
+  const words = [queued > 0 && 'queued', retrying > 0 && 'retrying', activity.held > 0 && 'held'];
   const real = words.filter((word) => word !== false);
   return real.length === 1 && real[0] ? real[0] : 'waiting';
 }
