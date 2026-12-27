@@ -101,6 +101,9 @@ services:
         condition: service_completed_successfully
       rabbitmq:
         condition: service_healthy
+      # Not needed, but the limits begin with it.
+      redis:
+        condition: service_started
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8081/actuator/health/readiness | grep -q UP"]
       interval: 5s
