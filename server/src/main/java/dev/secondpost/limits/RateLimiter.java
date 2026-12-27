@@ -4,6 +4,8 @@ import dev.secondpost.limits.LimitProperties.Rate;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.circuitbreaker.CircuitBreakerConfig;
+import io.micrometer.context.ContextExecutorService;
+import io.micrometer.context.ContextSnapshotFactory;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.annotation.PreDestroy;
@@ -17,6 +19,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.context.event.ApplicationStartedEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
@@ -49,7 +54,12 @@ class RateLimiter {
     private static final long PATIENCE_MILLIS = 200;
 
     private final StringRedisTemplate redis;
-    private final ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor();
+
+    /** The other thread goes on with the trace of the request. */
+    private final ExecutorService threads = ContextExecutorService.wrap(
+            Executors.newVirtualThreadPerTaskExecutor(),
+            ContextSnapshotFactory.builder().build()::captureAll);
+
     private final Counter skipped;
 
     /** After some failures nobody waits for Redis any more, except for a request every few seconds. */
@@ -70,6 +80,22 @@ class RateLimiter {
                 .register(metrics);
         breaker.getEventPublisher()
                 .onStateTransition(event -> LOG.warn("Counting requests: {}", event.getStateTransition()));
+    }
+
+    /**
+     * Connects before the first request comes. Connecting takes longer than a request waits, so otherwise the first ones
+     * would open the breaker and nobody would be counted for some seconds after each start.
+     */
+    @EventListener(ApplicationStartedEvent.class)
+    void connect() {
+        for (int i = 0; i < 3; i++) {
+            try {
+                redis.hasKey("secondpost:rate");
+                return;
+            } catch (DataAccessException e) {
+                LOG.warn("No connection to Redis yet: {}", e.getMessage());
+            }
+        }
     }
 
     /** How long this request has to wait. Zero if it may go on. */
