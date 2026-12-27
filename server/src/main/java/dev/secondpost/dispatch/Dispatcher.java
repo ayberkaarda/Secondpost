@@ -2,9 +2,13 @@ package dev.secondpost.dispatch;
 
 import dev.secondpost.dispatch.DeliveryStore.Claimed;
 import dev.secondpost.domain.Job;
+import dev.secondpost.secrets.Vault;
+import java.time.Clock;
 import java.time.Duration;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.AmqpException;
@@ -32,12 +36,22 @@ class Dispatcher {
     private final RabbitTemplate rabbit;
     private final JsonMapper json;
     private final DispatchProperties properties;
+    private final Vault vault;
+    private final Clock clock;
 
-    Dispatcher(DeliveryStore store, RabbitTemplate rabbit, JsonMapper json, DispatchProperties properties) {
+    Dispatcher(
+            DeliveryStore store,
+            RabbitTemplate rabbit,
+            JsonMapper json,
+            DispatchProperties properties,
+            Vault vault,
+            Clock clock) {
         this.store = store;
         this.rabbit = rabbit;
         this.json = json;
         this.properties = properties;
+        this.vault = vault;
+        this.clock = clock;
     }
 
     @Scheduled(fixedDelayString = "${secondpost.dispatch.interval}")
@@ -75,11 +89,19 @@ class Dispatcher {
     }
 
     private Message message(Claimed delivery) {
+        long timestamp = clock.instant().getEpochSecond();
+        String signatures = delivery.secrets().stream()
+                .map(secret -> vault.open(Base64.getMimeDecoder().decode(secret.base64()), secret.id()))
+                .map(secret -> secret.sign(delivery.message(), timestamp, delivery.body()))
+                .collect(Collectors.joining(" "));
         Job job = new Job(
                 delivery.id(),
                 delivery.claim(),
                 delivery.url(),
-                Map.of("Webhook-Id", delivery.message()),
+                Map.of(
+                        "Webhook-Id", delivery.message(),
+                        "Webhook-Timestamp", Long.toString(timestamp),
+                        "Webhook-Signature", signatures),
                 delivery.body(),
                 delivery.until().toInstant());
         return MessageBuilder.withBody(json.writeValueAsBytes(job))

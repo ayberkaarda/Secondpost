@@ -4,6 +4,7 @@ import dev.secondpost.domain.Outcome;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import org.jspecify.annotations.Nullable;
@@ -16,7 +17,17 @@ import org.springframework.stereotype.Repository;
 class DeliveryStore {
 
     /** A delivery that was just claimed, with all that has to be sent. */
-    record Claimed(String id, int claim, String message, String url, String body, OffsetDateTime until) {}
+    record Claimed(
+            String id,
+            int claim,
+            String message,
+            String url,
+            String body,
+            OffsetDateTime until,
+            List<Sealed> secrets) {}
+
+    /** @param id the ID of the secret, to which the vault has tied it */
+    record Sealed(String id, String base64) {}
 
     /** A delivery that an outcome is about. */
     record Open(
@@ -56,7 +67,11 @@ class DeliveryStore {
                          where d.tenant_id = due.tenant_id and d.id = due.id
                            and e.tenant_id = d.tenant_id and e.id = d.endpoint_id and e.deleted_at is null
                            and m.tenant_id = d.tenant_id and m.id = d.message_id
-                        returning d.id, d.claim, d.message_id, e.url, m.body, d.next_attempt_at
+                        returning d.id, d.claim, d.message_id, e.url, m.body, d.next_attempt_at,
+                                  array(select s.id || ' ' || encode(s.sealed, 'base64') from signing_secret s
+                                         where s.tenant_id = d.tenant_id and s.endpoint_id = d.endpoint_id
+                                           and (s.expires_at is null or s.expires_at > now())
+                                         order by s.id desc) as secrets
                         """)
                 .param("most", most)
                 .param("lease", lease.toMillis())
@@ -66,8 +81,16 @@ class DeliveryStore {
                         rs.getString("message_id"),
                         rs.getString("url"),
                         rs.getString("body"),
-                        rs.getObject("next_attempt_at", OffsetDateTime.class)))
+                        rs.getObject("next_attempt_at", OffsetDateTime.class),
+                        sealed((String[]) rs.getArray("secrets").getArray())))
                 .list();
+    }
+
+    private static List<Sealed> sealed(String[] texts) {
+        return Arrays.stream(texts)
+                .map(text -> text.split(" ", 2))
+                .map(parts -> new Sealed(parts[0], parts[1]))
+                .toList();
     }
 
     /** Makes a delivery due again that did not get to the broker, unless something has happened to it since. */
