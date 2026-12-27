@@ -70,7 +70,8 @@ services:
     command: ["create-tenant", "fennbrook-billing"]
     environment:
       <<: *owner
-      SECONDPOST_ADMIN_KEY: ${SECONDPOST_ADMIN_KEY:-demo-admin-key-change-me-0123456789}
+      # The key that everybody can read here is only used if you say nothing. Empty means a random one, shown once.
+      SECONDPOST_ADMIN_KEY: ${SECONDPOST_ADMIN_KEY-demo-admin-key-change-me-0123456789}
     networks: [inside]
     depends_on:
       migrate:
@@ -122,7 +123,7 @@ services:
     environment:
       SECONDPOST_RABBIT: amqp://secondpost:${SECONDPOST_RABBIT_PASSWORD:-rabbit-change-me}@rabbitmq:5672
       # The receiver of the demo is in our own network. Leave this empty in production.
-      SECONDPOST_INTERNAL_HOSTS: receiver
+      SECONDPOST_INTERNAL_HOSTS: receiver,warehouse.test,crm.example.com,ledger.example.com
       SECONDPOST_TELEMETRY: ${SECONDPOST_TELEMETRY:-false}
       SECONDPOST_OTLP: http://telemetry:4318
       LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
@@ -137,14 +138,16 @@ services:
       start_period: 40s
       retries: 20
 
-  # Plays the endpoints of customers.
+  # Plays the endpoints of customers, each under a name of its own.
   receiver:
     image: secondpost-receiver
     build:
       context: .
       args:
         PROGRAM: receiver
-    networks: [outside]
+    networks:
+      outside:
+        aliases: [warehouse.test, crm.example.com, ledger.example.com]
     ports:
       - "127.0.0.1:${SECONDPOST_RECEIVER_PORT:-8070}:8070"
     healthcheck:
@@ -161,7 +164,7 @@ services:
     environment:
       API: http://server:8080
       RECEIVER: http://receiver:8070
-      KEY: ${SECONDPOST_ADMIN_KEY:-demo-admin-key-change-me-0123456789}
+      KEY: ${SECONDPOST_ADMIN_KEY-demo-admin-key-change-me-0123456789}
     volumes:
       - ./scripts/seed.sh:/seed.sh:ro
     networks: [outside]
@@ -173,6 +176,45 @@ services:
       receiver:
         condition: service_healthy
 
+  # Writes three days of sample data for the demo tenant into the database, then exits. Harmless to run again.
+  history:
+    image: postgres:18.7-alpine
+    command: ["psql", "-v", "ON_ERROR_STOP=1", "-q", "-f", "/history.sql"]
+    environment:
+      PGHOST: postgres
+      PGDATABASE: secondpost
+      PGUSER: secondpost_owner
+      PGPASSWORD: ${SECONDPOST_DB_OWNER_PASSWORD:-owner-change-me}
+    volumes:
+      - ./scripts/history.sql:/history.sql:ro
+    networks: [inside]
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+
+  # The console. Serves files and passes calls of the API on.
+  web:
+    image: secondpost-web
+    restart: unless-stopped
+    build:
+      context: ./web
+    environment:
+      API: http://server:8080
+      NGINX_ENTRYPOINT_LOCAL_RESOLVERS: "1"
+    networks: [outside]
+    ports:
+      - "127.0.0.1:${SECONDPOST_WEB_PORT:-3000}:8080"
+    depends_on:
+      server:
+        condition: service_healthy
+      history:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   # Grafana with stores for metrics and traces:
   # SECONDPOST_TELEMETRY=true docker compose --profile observability up -d
   telemetry:
@@ -183,7 +225,7 @@ services:
       start_period: 180s
     networks: [outside]
     ports:
-      - "127.0.0.1:${SECONDPOST_GRAFANA_PORT:-3000}:3000"
+      - "127.0.0.1:${SECONDPOST_GRAFANA_PORT:-3001}:3000"
     volumes:
       - ./deploy/grafana/secondpost.json:/otel-lgtm/grafana/conf/provisioning/dashboards/secondpost.json:ro
       - ./deploy/grafana/dashboards.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/secondpost.yaml:ro

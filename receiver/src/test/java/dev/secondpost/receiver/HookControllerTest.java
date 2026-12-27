@@ -36,4 +36,16 @@ class HookControllerTest {
                 .isLenientlyEqualTo("[{\"id\": \"msg_1\", \"body\": \"{}\"}]");
         assertThat(mvc.get().uri("/received/other")).bodyJson().isEqualTo("[]");
     }
+
+    @Test
+    void canBreakAndBeRepaired() {
+        assertThat(mvc.put().uri("/hooks/shop/answer?status=500").content("out of paper"))
+                .hasStatus(204);
+        assertThat(mvc.post().uri("/hooks/shop").header("Webhook-Id", "msg_1").content("{}"))
+                .hasStatus(500)
+                .hasBodyTextEqualTo("out of paper");
+        assertThat(mvc.put().uri("/hooks/shop/answer?status=200")).hasStatus(204);
+        assertThat(mvc.post().uri("/hooks/shop").header("Webhook-Id", "msg_1").content("{}"))
+                .hasStatus(200);
+    }
 }

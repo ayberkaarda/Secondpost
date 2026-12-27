@@ -1,0 +1,149 @@
+/* The names are those of the identity: ink on airmail paper, and one blue for what can be pressed. */
+:root {
+  --ink: #14233d;
+  --slate: #465870;
+  --blue: #1f57b8;
+  --ground: #e4edf2;
+  --airmail: #d3e3ec;
+  --paper: #f6f9fa;
+  --white: #fff;
+  --line: #cbd9e2;
+  /* Text and bars of what failed, what arrived and what waited. */
+  --bad: #a03c2e;
+  --bad-bar: #b0594a;
+  --good: #3f6c86;
+  --good-bar: #6a93ad;
+  --wait-bar: #9fb3c2;
+
+  --words: 'Cabin Variable', system-ui, sans-serif;
+  --mono: 'Overpass Mono Variable', ui-monospace, monospace;
+  --out: cubic-bezier(0.23, 1, 0.32, 1);
+
+  /* The space between the edge of a card and what is in it. */
+  --side: 44px;
+}
+
+@media (max-width: 960px) {
+  :root {
+    --side: 22px;
+  }
+}
+
+@media (max-width: 640px) {
+  :root {
+    --side: 18px;
+  }
+}
+
+*,
+::before,
+::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--ink);
+  font: 18px/27px var(--words);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: break-word;
+}
+
+h1,
+h2,
+h3,
+p,
+dl,
+dd,
+ol,
+ul,
+fieldset {
+  margin: 0;
+  padding: 0;
+}
+
+ol,
+ul {
+  list-style: none;
+}
+
+fieldset {
+  border: 0;
+  min-width: 0;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  user-select: none;
+}
+
+button,
+a,
+label {
+  touch-action: manipulation;
+}
+
+a {
+  color: var(--blue);
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+
+strong {
+  font-weight: 600;
+}
+
+svg {
+  display: block;
+  flex: none;
+}
+
+:focus-visible {
+  outline: 3px solid var(--blue);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+[tabindex='-1']:focus {
+  outline: 0;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  a:hover {
+    color: var(--ink);
+  }
+}
+
+@media (max-width: 640px) {
+  body {
+    font-size: 16px;
+    line-height: 24px;
+  }
+}
+
+/* For screen readers only. */
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+#app {
+  min-height: 100dvh;
+  padding: 0 clamp(12px, 2.8vw, 40px);
+}

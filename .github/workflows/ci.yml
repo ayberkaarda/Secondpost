@@ -33,6 +33,30 @@ jobs:
           name: test-reports
           path: "*/build/reports/tests"
 
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: Types match the API document
+        run: pnpm api && git diff --exit-code src/api/schema.ts
+      - run: pnpm typecheck
+      - run: pnpm lint
+      - run: pnpm test
+      - run: pnpm build
+
   dependencies:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -46,15 +70,36 @@ jobs:
 
   stack:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Start the stack
-        run: docker compose up -d --build --wait --wait-timeout 240 server carrier receiver
-      - name: Load the sample data, once
-        run: docker compose run --rm seed && docker compose run --rm seed | grep "already there"
+        run: docker compose up -d --build --wait --wait-timeout 300 server carrier receiver web
+      - name: Sample data is loaded once
+        run: |
+          docker compose run --rm seed | grep "already there"
+          docker compose run --rm history 2>&1 | grep "already there"
       - name: Smoke test
         run: scripts/smoke.sh
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: The console in a browser
+        working-directory: web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+          pnpm e2e
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: playwright-report
+          path: web/playwright-report
       - name: Kill each part under load and count what arrives
         run: docker compose down -v && load/failures.sh
       - name: Logs

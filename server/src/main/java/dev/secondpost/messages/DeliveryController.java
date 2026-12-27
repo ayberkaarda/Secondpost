@@ -13,6 +13,7 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import java.time.Instant;
 import org.jspecify.annotations.Nullable;
+import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -87,7 +88,10 @@ class DeliveryController {
 
     /** What a replay of the range would send. Changes nothing. */
     @GetMapping("/endpoints/{id}/replay")
-    RangeCount countRange(@AuthenticationPrincipal Caller caller, @PathVariable String id, @Valid RangeRequest range) {
+    RangeCount countRange(
+            @AuthenticationPrincipal Caller caller,
+            @PathVariable String id,
+            @ParameterObject @Valid RangeRequest range) {
         return new RangeCount(replays.countRange(caller.tenant(), id, range.from(), range.to()));
     }
 }

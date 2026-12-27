@@ -18,6 +18,8 @@ The time is that of the healthy endpoint: from accepting the event until its ans
 
 **With the protection, the bad endpoints do not slow down the healthy one.** That the second run is faster than the first is noise and not an effect: the peaks of both are single seconds, on a computer that was doing other work as well. Without the protection the hanging endpoint takes every place in the carrier after ten seconds, and everybody waits for its timeouts.
 
+**These numbers need a computer that has time.** At 200 events per second an endpoint with 20 places must be done with each request in 100 ms, everything included. While another program used three of the processor's cores, that did not always work: in one repetition the p99 was 2.4 seconds with all endpoints healthy, 2.7 seconds with two in trouble, and 16 seconds without the protection. The table is older than the last change below, which writes the health of endpoints apart from the results.
+
 The numbers of each second are in [isolation.csv](../load/isolation.csv).
 
 ### What the first measurements found

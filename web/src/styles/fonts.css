@@ -1,0 +1,15 @@
+/* Only Latin: names of hosts and event types have no other letters, and other texts fall back to the system. */
+@font-face {
+  font-family: 'Cabin Variable';
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('@fontsource-variable/cabin/files/cabin-latin-wght-normal.woff2') format('woff2-variations');
+}
+
+@font-face {
+  font-family: 'Overpass Mono Variable';
+  font-weight: 300 700;
+  font-display: swap;
+  src: url('@fontsource-variable/overpass-mono/files/overpass-mono-latin-wght-normal.woff2')
+    format('woff2-variations');
+}

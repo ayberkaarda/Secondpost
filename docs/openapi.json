@@ -456,11 +456,21 @@
             }
           },
           {
-            "name" : "range",
+            "name" : "from",
             "in" : "query",
             "required" : true,
             "schema" : {
-              "$ref" : "#/components/schemas/RangeRequest"
+              "type" : "string",
+              "format" : "date-time"
+            }
+          },
+          {
+            "name" : "to",
+            "in" : "query",
+            "required" : true,
+            "schema" : {
+              "type" : "string",
+              "format" : "date-time"
             }
           }
         ],
@@ -906,6 +916,36 @@
               "*/*" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/DeliveryDetail"
+                }
+              }
+            }
+          },
+          "default" : {
+            "description" : "The request was refused",
+            "content" : {
+              "application/problem+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/activity" : {
+      "get" : {
+        "tags" : [
+          "activity-controller"
+        ],
+        "operationId" : "day",
+        "responses" : {
+          "200" : {
+            "description" : "OK",
+            "content" : {
+              "*/*" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/DayActivity"
                 }
               }
             }
@@ -1731,6 +1771,123 @@
           "attempts",
           "body",
           "delivery"
+        ]
+      },
+      "DayActivity" : {
+        "type" : "object",
+        "properties" : {
+          "since" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "until" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "endpoints" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/EndpointActivity"
+            }
+          }
+        },
+        "required" : [
+          "endpoints",
+          "since",
+          "until"
+        ]
+      },
+      "EndpointActivity" : {
+        "type" : "object",
+        "properties" : {
+          "endpointId" : {
+            "type" : "string"
+          },
+          "delivered" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "failed" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "cancelled" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "queued" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "sending" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "retrying" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "held" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "nextAttemptAt" : {
+            "type" : [
+              "string",
+              "null"
+            ],
+            "format" : "date-time"
+          },
+          "hours" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/HourActivity"
+            }
+          }
+        },
+        "required" : [
+          "cancelled",
+          "delivered",
+          "endpointId",
+          "failed",
+          "held",
+          "hours",
+          "nextAttemptAt",
+          "queued",
+          "retrying",
+          "sending"
+        ]
+      },
+      "HourActivity" : {
+        "type" : "object",
+        "properties" : {
+          "start" : {
+            "type" : "string",
+            "format" : "date-time"
+          },
+          "delivered" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "failed" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "cancelled" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "open" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        },
+        "required" : [
+          "cancelled",
+          "delivered",
+          "failed",
+          "open",
+          "start"
         ]
       },
       "Problem" : {

@@ -1,0 +1,8 @@
+# Its script only chooses a version of Vue, and the one for Vue 3 is there already.
+allowBuilds:
+  vue-demi: false
+# js-beautify, which only the tests use, asks for versions with known vulnerabilities.
+# To be removed when it asks for newer ones.
+overrides:
+  glob@13: 14.0.9
+  minimatch@10: 11.0.27
