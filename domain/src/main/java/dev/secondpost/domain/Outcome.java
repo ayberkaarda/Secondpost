@@ -1,6 +1,7 @@
 package dev.secondpost.domain;
 
 import java.time.Instant;
+import java.util.Map;
 
 /**
  * What a carrier found out about one job.
@@ -11,6 +12,7 @@ import java.time.Instant;
  * @param failure why there was no answer, or null if there was one
  * @param excerpt the beginning of the body of the answer
  * @param bytes how many bytes of the body were read
+ * @param headers what was sent, so the log can show it. Null from a carrier that is a version behind.
  */
 public record Outcome(
         String delivery,
@@ -20,7 +22,8 @@ public record Outcome(
         int status,
         Failure failure,
         String excerpt,
-        long bytes) {
+        long bytes,
+        Map<String, String> headers) {
 
     public static final String QUEUE = "secondpost.outcomes";
 
