@@ -31,6 +31,8 @@ spring:
     listener:
       simple:
         prefetch: 50
+        # An outcome belongs to the trace of its message.
+        observation-enabled: true
   jackson:
     deserialization:
       fail-on-unknown-properties: true
@@ -54,7 +56,7 @@ secondpost:
     keys: ${SECONDPOST_SECRET_KEYS:}
   health:
     # An endpoint that does not answer gets single probes, after 1, 2, 4, 8 and then every 15 minutes.
-    break-after: 5
+    break-after: ${SECONDPOST_BREAK_AFTER:5}
     first-pause: ${SECONDPOST_FIRST_PAUSE:1m}
     longest-pause: 15m
     disable-after: ${SECONDPOST_DISABLE_AFTER:72h}
@@ -72,6 +74,7 @@ secondpost:
     pool-size: ${SECONDPOST_DB_DISPATCH_POOL_SIZE:10}
     interval: 100ms
     sweep: 1s
+    count: 15s
     batch: 200
     lease: 60s
     listeners: 4
@@ -109,6 +112,34 @@ management:
     distribution:
       percentiles-histogram:
         http.server.requests: true
+        secondpost.delivery.wait: true
+        secondpost.handover: true
+  observations:
+    enable:
+      # Several of them every second, and most find nothing to do.
+      tasks.scheduled: false
+      # Traces of their own that say nothing but that there are filters.
+      spring.security: false
+  tracing:
+    sampling:
+      probability: ${SECONDPOST_TRACE_SAMPLING:1.0}
+    export:
+      enabled: ${SECONDPOST_TELEMETRY:false}
+  otlp:
+    metrics:
+      export:
+        enabled: ${SECONDPOST_TELEMETRY:false}
+        url: ${SECONDPOST_OTLP:http://localhost:4318}/v1/metrics
+        step: 15s
+  opentelemetry:
+    resource-attributes:
+      service.name: secondpost
+      # Without it the numbers of several instances overwrite each other. In a container this is its ID.
+      service.instance.id: ${SECONDPOST_INSTANCE:${HOSTNAME:local}}
+    tracing:
+      export:
+        otlp:
+          endpoint: ${SECONDPOST_OTLP:http://localhost:4318}/v1/traces
 
 springdoc:
   swagger-ui:

@@ -3,6 +3,9 @@ package dev.secondpost.dispatch;
 import dev.secondpost.dispatch.DeliveryStore.Claimed;
 import dev.secondpost.domain.Job;
 import dev.secondpost.secrets.Vault;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Base64;
@@ -16,6 +19,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.amqp.AmqpException;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.MessageBuilder;
+import org.springframework.amqp.core.MessageBuilderSupport;
 import org.springframework.amqp.core.MessageDeliveryMode;
 import org.springframework.amqp.core.MessageProperties;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -47,6 +51,8 @@ class Dispatcher {
     private final Clock clock;
     private final TransactionTemplate transaction;
     private final TaskScheduler jobs;
+    private final Timer handover;
+    private final Counter handedOver;
     private final AtomicBoolean awake = new AtomicBoolean();
     private final ReentrantLock running = new ReentrantLock();
 
@@ -58,7 +64,14 @@ class Dispatcher {
             Vault vault,
             Clock clock,
             @Qualifier(DispatchConfiguration.DISPATCH) PlatformTransactionManager transactions,
-            TaskScheduler jobs) {
+            TaskScheduler jobs,
+            MeterRegistry metrics) {
+        this.handover = Timer.builder("secondpost.handover")
+                .description("Until the broker has stored a batch")
+                .register(metrics);
+        this.handedOver = Counter.builder("secondpost.handed.over")
+                .description("Jobs that the broker has")
+                .register(metrics);
         this.transaction = new TransactionTemplate(transactions);
         this.jobs = jobs;
         this.store = store;
@@ -111,6 +124,7 @@ class Dispatcher {
         if (claimed == null || claimed.isEmpty()) {
             return 0;
         }
+        Timer.Sample time = Timer.start();
         try {
             rabbit.invoke(channel -> {
                 for (Claimed delivery : claimed) {
@@ -119,6 +133,8 @@ class Dispatcher {
                 channel.waitForConfirmsOrDie(CONFIRM_MILLIS);
                 return null;
             });
+            time.stop(handover);
+            handedOver.increment(claimed.size());
             return claimed.size();
         } catch (AmqpException e) {
             LOG.warn("The broker did not take {} deliveries, will try again: {}", claimed.size(), e.getMessage());
@@ -144,9 +160,12 @@ class Dispatcher {
                         "Webhook-Signature", signatures),
                 delivery.body(),
                 delivery.until().toInstant());
-        return MessageBuilder.withBody(json.writeValueAsBytes(job))
+        MessageBuilderSupport<Message> message = MessageBuilder.withBody(json.writeValueAsBytes(job))
                 .setContentType(MessageProperties.CONTENT_TYPE_JSON)
-                .setDeliveryMode(MessageDeliveryMode.PERSISTENT)
-                .build();
+                .setDeliveryMode(MessageDeliveryMode.PERSISTENT);
+        if (delivery.trace() != null) {
+            message.setHeader("traceparent", delivery.trace());
+        }
+        return message.build();
     }
 }

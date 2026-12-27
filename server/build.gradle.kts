@@ -12,6 +12,7 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-rabbitmq")
     implementation("org.springframework.boot:spring-boot-starter-data-redis")
     implementation(libs.resilience4j.circuitbreaker)
+    implementation("org.springframework.boot:spring-boot-starter-opentelemetry")
     implementation("org.flywaydb:flyway-core")
     implementation(libs.springdoc)
     runtimeOnly("io.micrometer:micrometer-registry-prometheus")

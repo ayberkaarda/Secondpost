@@ -37,8 +37,10 @@ class MessageService {
     private final JdbcClient jdbc;
     private final JsonMapper json;
     private final Clock clock;
+    private final CurrentTrace trace;
 
-    MessageService(Tenancy tenancy, JdbcClient jdbc, JsonMapper json, Clock clock) {
+    MessageService(Tenancy tenancy, JdbcClient jdbc, JsonMapper json, Clock clock, CurrentTrace trace) {
+        this.trace = trace;
         this.tenancy = tenancy;
         this.jdbc = jdbc;
         this.json = json;
@@ -61,8 +63,9 @@ class MessageService {
             requireType(tenant, type);
             String id = Ids.next("msg", now);
             int stored = jdbc.sql("""
-                            insert into message (tenant_id, id, event_type, body, accepted_at, idempotency_key, fingerprint)
-                            values (:tenant, :id, :type, :body, :now, :key, :fingerprint)
+                            insert into message (tenant_id, id, event_type, body, accepted_at, idempotency_key, fingerprint,
+                                                 trace)
+                            values (:tenant, :id, :type, :body, :now, :key, :fingerprint, :trace)
                             on conflict (tenant_id, idempotency_key) where idempotency_key is not null do nothing
                             """)
                     .param("tenant", tenant)
@@ -72,6 +75,7 @@ class MessageService {
                     .param("now", now.atOffset(ZoneOffset.UTC))
                     .param("key", key)
                     .param("fingerprint", fingerprint)
+                    .param("trace", trace.parent())
                     .update();
             if (stored == 0) {
                 // The one that was first has committed: the insert waited for it.

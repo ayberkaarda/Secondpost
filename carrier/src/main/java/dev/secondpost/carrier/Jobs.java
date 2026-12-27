@@ -2,10 +2,15 @@ package dev.secondpost.carrier;
 
 import dev.secondpost.domain.Job;
 import dev.secondpost.domain.Outcome;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.observation.Observation;
+import io.micrometer.observation.ObservationRegistry;
 import java.time.Instant;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.core.Declarables;
@@ -42,10 +47,21 @@ class Jobs {
     private final Courier courier;
     private final RabbitTemplate rabbit;
     private final JsonMapper json;
+    private final ObservationRegistry observations;
+    private final AtomicInteger underWay = new AtomicInteger();
     /** Most of the time a job waits for an endpoint, and that costs a virtual thread nothing. */
     private final ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor();
 
-    Jobs(Courier courier, RabbitTemplate rabbit, JsonMapper json) {
+    Jobs(
+            Courier courier,
+            RabbitTemplate rabbit,
+            JsonMapper json,
+            ObservationRegistry observations,
+            MeterRegistry metrics) {
+        this.observations = observations;
+        Gauge.builder("secondpost.requests.under.way", underWay, AtomicInteger::doubleValue)
+                .description("Requests that this carrier waits for")
+                .register(metrics);
         this.courier = courier;
         this.rabbit = rabbit;
         this.json = json;
@@ -66,10 +82,33 @@ class Jobs {
             LOG.warn("Dropped a job of delivery {} whose time is over", job.delivery());
             return CompletableFuture.completedFuture(null);
         }
-        return CompletableFuture.supplyAsync(() -> courier.bring(job), threads).thenCompose(this::report);
+        // The work goes on in another thread, which does not know the trace.
+        Observation request = Observation.createNotStarted("secondpost.request", observations)
+                .parentObservation(observations.getCurrentObservation())
+                .contextualName("request to endpoint");
+        underWay.incrementAndGet();
+        CompletableFuture<Void> done = new CompletableFuture<>();
+        threads.execute(() -> {
+            try {
+                request.observe(() -> {
+                    Outcome outcome = courier.bring(job);
+                    request.lowCardinalityKeyValue("answer", answer(outcome));
+                    report(outcome, done);
+                });
+            } catch (RuntimeException e) {
+                done.completeExceptionally(e);
+            }
+        });
+        return done.whenComplete((_, _) -> underWay.decrementAndGet());
     }
 
-    private CompletableFuture<Void> report(Outcome outcome) {
+    private static String answer(Outcome outcome) {
+        return outcome.failure() == null
+                ? outcome.status() / 100 + "xx"
+                : outcome.failure().name();
+    }
+
+    private void report(Outcome outcome, CompletableFuture<Void> done) {
         CorrelationData confirmation = new CorrelationData(outcome.delivery());
         rabbit.send(
                 "",
@@ -79,9 +118,14 @@ class Jobs {
                         .setDeliveryMode(MessageDeliveryMode.PERSISTENT)
                         .build(),
                 confirmation);
-        return confirmation.getFuture().thenAccept(confirm -> {
-            if (!confirm.ack()) {
-                throw new IllegalStateException("The broker did not take an outcome: " + confirm.reason());
+        var _ = confirmation.getFuture().whenComplete((confirm, failure) -> {
+            if (failure != null) {
+                done.completeExceptionally(failure);
+            } else if (confirm.ack()) {
+                done.complete(null);
+            } else {
+                done.completeExceptionally(
+                        new IllegalStateException("The broker did not take an outcome: " + confirm.reason()));
             }
         });
     }

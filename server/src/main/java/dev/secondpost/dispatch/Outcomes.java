@@ -40,6 +40,7 @@ class Outcomes {
     private final Notices notices;
     private final Dispatcher dispatcher;
     private final Clock clock;
+    private final DispatchMetrics metrics;
 
     Outcomes(
             DeliveryStore store,
@@ -50,7 +51,9 @@ class Outcomes {
             HealthProperties health,
             Notices notices,
             Dispatcher dispatcher,
-            Clock clock) {
+            Clock clock,
+            DispatchMetrics metrics) {
+        this.metrics = metrics;
         this.healths = healths;
         this.policy = health.policy();
         this.notices = notices;
@@ -87,6 +90,7 @@ class Outcomes {
             }
             Open delivery = found.get();
             boolean replay = delivery.isReplay(outcome.claim());
+            metrics.attempt(outcome, delivery.attempts() == 0, delivery.createdAt());
             store.count(outcome.delivery(), replay);
             if (outcome.succeeded()) {
                 // Also if it is late: the endpoint has the message, so nobody has to send it again.
