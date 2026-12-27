@@ -43,6 +43,7 @@ erDiagram
     tenant ||--o{ api_key : has
     tenant ||--o{ event_type : defines
     tenant ||--o{ endpoint : has
+    endpoint ||--|{ signing_secret : "is signed for with"
     endpoint ||--|{ subscription : "wants"
     event_type ||--o{ subscription : "is wanted by"
     event_type ||--o{ message : "is the kind of"
@@ -62,7 +63,7 @@ erDiagram
     }
 ```
 
-The service has two roles in the database, and neither owns the schema. The API uses one that sees only the rows of the tenant that the request belongs to. The schedule works for all tenants, so it uses another one, which can read endpoints and change deliveries but cannot read keys.
+The service has two roles in the database, and neither owns the schema. The API uses one that sees only the rows of the tenant that the request belongs to. The schedule works for all tenants, so it uses another one, which can read endpoints and change deliveries but cannot read keys. It can read the signing secrets, but only sealed ones ([ADR-0006](adr/0006-signatures-and-sealed-secrets.md)).
 
 ## From an event to an endpoint
 
@@ -80,7 +81,7 @@ sequenceDiagram
     S->>P: claim what is due, with a lease
     S->>R: job
     R->>W: job
-    W->>E: POST with Webhook-Id
+    W->>E: POST with ID and signature
     E-->>W: 200
     W->>R: result
     R->>S: result
@@ -105,6 +106,16 @@ stateDiagram-v2
 ```
 
 Whatever is not done becomes `CANCELLED` when its endpoint is deleted.
+
+## Safety
+
+| Danger | What stops it |
+| --- | --- |
+| Somebody makes up a message, or changes or records one | A signature over ID, time and body, with a secret for each endpoint. See [Receiving messages](receiving.md) |
+| A copy of the database gets out | API keys are stored as hashes, signing secrets are encrypted with a key that is not in the database |
+| An endpoint leads into our network | The carrier checks the address of every connection ([ADR-0007](adr/0007-no-requests-into-our-own-network.md)) |
+| An endpoint answers forever or with gigabytes | One limit for the whole request, and only the first 64 KB are read |
+| A hole in the HTTP client | The carrier has no password of the database and no secret, and no network with either |
 
 ## When something fails
 
