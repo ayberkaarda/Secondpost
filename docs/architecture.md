@@ -142,6 +142,20 @@ No endpoint has more than 20 requests at the same time and no tenant more than 2
 | Redis is away | Requests are not limited for that time ([ADR-0009](adr/0009-rate-limits-that-fail-open.md)) |
 | PostgreSQL is away | Nothing is accepted. The API says so with 503 |
 
+## Watching it
+
+Both programs measure themselves with Micrometer. Prometheus reads them at `/actuator/prometheus` on a port that is not public. The important ones:
+
+| Measurement | What it says |
+| --- | --- |
+| `secondpost_late` | How many milliseconds the oldest delivery is late, without held ones. It grows if there are too few carriers, or if one endpoint has a long queue |
+| `secondpost_attempts_total` | Requests to endpoints by the kind of answer |
+| `secondpost_handover_seconds` | How long RabbitMQ needs to store a batch of jobs |
+
+A trace begins with the request of the company and goes on in the carrier until the endpoint has answered, also if hours are in between. `SECONDPOST_TELEMETRY=true docker compose --profile observability up` starts Grafana with a dashboard and the traces.
+
+How it behaves under load, and with parts of it killed, is in [benchmarks](benchmarks.md).
+
 ## Phases
 
 1. Tenants, keys, event types, endpoints, ingestion and basic delivery.
