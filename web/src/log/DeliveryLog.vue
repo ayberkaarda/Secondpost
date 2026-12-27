@@ -97,7 +97,12 @@ async function onFresh() {
                     </button>
                 </p>
             </div>
-            <div class="filters" :class="{ many: all >= 10_000 }" role="group" aria-label="Show">
+            <div
+                class="filters"
+                :class="{ many: all >= 10_000 || rare.size > 0 }"
+                role="group"
+                aria-label="Show"
+            >
                 <button type="button" :aria-pressed="!state" @click="choose()">All {{ amount(all) }}</button>
                 <button
                     v-for="value in [...FILTERS, ...rare]"
@@ -258,7 +263,7 @@ h2 {
         line-height: 20px;
     }
 
-    /* Large numbers do not fit into three columns. */
+    /* Large numbers and long words do not fit into three columns. */
     .filters.many {
         display: flex;
     }

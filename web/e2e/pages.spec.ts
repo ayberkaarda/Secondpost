@@ -91,7 +91,7 @@ test('a dialog keeps the focus, counts, and sends nothing when it is closed', as
   const button = page.getByRole('button', { name: 'Replay a time range' });
   await button.click();
   await expect(page.getByRole('heading', { name: /^Replay \d+ deliveries\?$/ })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Cancel' })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
   await expectSound(page);
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
