@@ -1,0 +1,82 @@
+spring:
+  application:
+    name: secondpost
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${SECONDPOST_DB_URL:jdbc:postgresql://localhost:5432/secondpost}
+    username: ${SECONDPOST_DB_USER:secondpost_app}
+    password: ${SECONDPOST_DB_PASSWORD:}
+    hikari:
+      maximum-pool-size: ${SECONDPOST_DB_POOL_SIZE:20}
+      # A lock that is not granted in time fails the request instead of piling up connections.
+      connection-init-sql: set lock_timeout = '${SECONDPOST_DB_LOCK_TIMEOUT:5s}'; set statement_timeout = '${SECONDPOST_DB_STATEMENT_TIMEOUT:10s}'
+      # Longer than an ordinary request waits, and shorter than people do.
+      connection-timeout: 3000
+      # If the connection breaks silently, no timeout of the database arrives. Must be longer than the one above.
+      data-source-properties:
+        socketTimeout: ${SECONDPOST_DB_SOCKET_TIMEOUT:30}
+  rabbitmq:
+    addresses: ${SECONDPOST_RABBIT:amqp://guest:guest@localhost:5672}
+    connection-timeout: 3s
+    # The dispatcher waits until the broker has stored a batch.
+    publisher-confirm-type: simple
+    listener:
+      simple:
+        prefetch: 50
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+      fail-on-null-for-primitives: true
+      accept-float-as-int: false
+    mapper:
+      allow-coercion-of-scalars: false
+  mvc:
+    problemdetails:
+      enabled: true
+  servlet:
+    multipart:
+      enabled: false
+
+secondpost:
+  endpoints:
+    # Only for demos: customers would get their events unencrypted.
+    allow-http: ${SECONDPOST_ALLOW_HTTP:false}
+  dispatch:
+    username: ${SECONDPOST_DB_DISPATCH_USER:secondpost_dispatch}
+    password: ${SECONDPOST_DB_DISPATCH_PASSWORD:}
+    pool-size: ${SECONDPOST_DB_DISPATCH_POOL_SIZE:10}
+    interval: 100ms
+    batch: 200
+    lease: 60s
+    listeners: 4
+
+server:
+  port: 8080
+  shutdown: graceful
+  error:
+    include-message: never
+
+management:
+  server:
+    # Health and metrics are for the operator, not for clients. Do not publish this port.
+    port: ${SECONDPOST_MANAGEMENT_PORT:8081}
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+  metrics:
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+
+springdoc:
+  swagger-ui:
+    path: /docs
+  api-docs:
+    path: /openapi
