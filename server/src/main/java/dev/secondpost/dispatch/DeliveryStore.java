@@ -32,6 +32,7 @@ class DeliveryStore {
     /** A delivery that an outcome is about. */
     record Open(
             long tenant,
+            String endpoint,
             String state,
             int claim,
             int attempts,
@@ -49,18 +50,65 @@ class DeliveryStore {
         this.jdbc = jdbc;
     }
 
-    /** Takes deliveries that are due, also those whose lease has ended. Others skip what is taken here. */
-    List<Claimed> claim(int most, Duration lease) {
-        return jdbc.sql("""
-                        with due as (
-                            select tenant_id, id from delivery where next_attempt_at <= now()
-                             order by next_attempt_at limit :most for update skip locked),
-                        gone as (
-                            -- A message can be accepted at the same moment at which its endpoint is deleted.
-                            update delivery d set state = 'CANCELLED', next_attempt_at = null, done_at = now()
-                              from due, endpoint e
-                             where d.tenant_id = due.tenant_id and d.id = due.id
-                               and e.tenant_id = d.tenant_id and e.id = d.endpoint_id and e.deleted_at is not null)
+    /** Whoever holds this lock claims. With two at the same time neither would see what the other one adds. */
+    static final long TURN = 7_258_001;
+
+    /**
+     * The endpoints that have something waiting. It jumps from one to the next in the index, so it does not matter how
+     * much is waiting for each.
+     */
+    private static final String LANES = """
+            with recursive lane (id) as (
+                (select endpoint_id from delivery where next_attempt_at is not null order by endpoint_id limit 1)
+                union all
+                select (select d.endpoint_id from delivery d
+                         where d.next_attempt_at is not null and d.endpoint_id > lane.id
+                         order by d.endpoint_id limit 1)
+                  from lane where lane.id is not null)
+            """;
+
+    /** Must be called in a transaction, which holds the lock. False if another instance has it. */
+    boolean takeTurn() {
+        return jdbc.sql("select pg_try_advisory_xact_lock(:turn)")
+                .param("turn", TURN)
+                .query(Boolean.class)
+                .single();
+    }
+
+    /**
+     * Takes deliveries that are due, also those whose lease has ended. Tenants take turns, and the endpoints of a tenant
+     * as well, so nobody waits behind the queue of somebody else (docs/adr/0008).
+     */
+    List<Claimed> claim(int most, int perEndpoint, int perTenant, Duration lease) {
+        return jdbc.sql(LANES + """
+                        , place as (
+                            select e.tenant_id, e.id, busy.n as busy,
+                                   case when e.deleted_at is not null or e.disabled_at is not null then 0
+                                        when h.probe_at > now() then 0
+                                        when h.probe_at is not null then 1 - busy.n
+                                        else :perEndpoint - busy.n end as free
+                              from lane join endpoint e on e.id = lane.id
+                              left join endpoint_health h on h.tenant_id = e.tenant_id and h.endpoint_id = e.id
+                             cross join lateral (
+                                   select count(*) as n from delivery s
+                                    where s.endpoint_id = e.id and s.state = 'SENDING' and s.next_attempt_at > now()) busy),
+                        ready as (
+                            select place.tenant_id, d.id, d.next_attempt_at,
+                                   row_number() over (partition by place.id order by d.next_attempt_at, d.id) as turn
+                              from place cross join lateral (
+                                   select d.id, d.next_attempt_at from delivery d
+                                    where d.endpoint_id = place.id and d.next_attempt_at <= now()
+                                    order by d.next_attempt_at limit greatest(place.free, 0)) d),
+                        fair as (
+                            select id, next_attempt_at, tenant_id,
+                                   row_number() over (partition by tenant_id order by turn, next_attempt_at, id) as turn
+                              from ready),
+                        due as (
+                            select d.tenant_id, d.id from fair join delivery d on d.id = fair.id
+                             where fair.turn <= :perTenant
+                                   - (select sum(place.busy) from place where place.tenant_id = fair.tenant_id)
+                               and d.next_attempt_at <= now()
+                             order by fair.turn, fair.next_attempt_at limit :most for update of d skip locked)
                         update delivery d
                            set state = 'SENDING', claim = d.claim + 1, next_attempt_at = now() + :lease * interval '1 ms'
                           from due, endpoint e, message m
@@ -74,6 +122,8 @@ class DeliveryStore {
                                          order by s.id desc) as secrets
                         """)
                 .param("most", most)
+                .param("perEndpoint", perEndpoint)
+                .param("perTenant", perTenant)
                 .param("lease", lease.toMillis())
                 .query((rs, _) -> new Claimed(
                         rs.getString("id"),
@@ -93,6 +143,29 @@ class DeliveryStore {
                 .toList();
     }
 
+    /** Ends what waits for endpoints that get nothing any more. Returns how many there were, at most as many as asked. */
+    int sweep(int most) {
+        return jdbc.sql(LANES + """
+                        , stopped as (
+                            select waiting.id, e.deleted_at is not null as deleted
+                              from lane join endpoint e on e.id = lane.id
+                               and (e.deleted_at is not null or e.disabled_at is not null)
+                             cross join lateral (
+                                   select d.id from delivery d
+                                    where d.endpoint_id = e.id and d.next_attempt_at is not null
+                                      and (d.state <> 'SENDING' or d.next_attempt_at <= now())
+                                    limit :most) waiting
+                             limit :most),
+                        mine as (
+                            select d.id, stopped.deleted from stopped join delivery d on d.id = stopped.id
+                             where d.next_attempt_at is not null for update of d skip locked)
+                        update delivery d
+                           set state = case when mine.deleted then 'CANCELLED' else 'FAILED' end,
+                               next_attempt_at = null, done_at = now()
+                          from mine where d.id = mine.id
+                        """).param("most", most).update();
+    }
+
     /** Makes a delivery due again that did not get to the broker, unless something has happened to it since. */
     void release(Claimed delivery, Duration pause) {
         jdbc.sql("""
@@ -109,10 +182,11 @@ class DeliveryStore {
     /** Locks a delivery until the transaction ends. */
     Optional<Open> lock(String id) {
         return jdbc.sql(
-                        "select tenant_id, state, claim, attempts, tries, replay_after from delivery where id = :id for update")
+                        "select tenant_id, endpoint_id, state, claim, attempts, tries, replay_after from delivery where id = :id for update")
                 .param("id", id)
                 .query((rs, _) -> new Open(
                         rs.getLong("tenant_id"),
+                        rs.getString("endpoint_id"),
                         rs.getString("state"),
                         rs.getInt("claim"),
                         rs.getInt("attempts"),
@@ -122,12 +196,12 @@ class DeliveryStore {
     }
 
     /** Adds the next attempt, unless this outcome was recorded before. The delivery must be locked. */
-    boolean record(Open delivery, Outcome outcome) {
+    boolean record(Open delivery, Outcome outcome, String headers) {
         return jdbc.sql("""
                         insert into attempt (tenant_id, delivery_id, number, claim, sent_at, millis, status, failure,
-                                             excerpt, bytes, replay)
+                                             excerpt, bytes, replay, headers)
                         values (:tenant, :id, :number, :claim, :sentAt, :millis, nullif(:status, 0), :failure, :excerpt,
-                                :bytes, :replay)
+                                :bytes, :replay, :headers::jsonb)
                         on conflict (tenant_id, delivery_id, claim) do nothing
                         """)
                         .param("tenant", delivery.tenant())
@@ -145,6 +219,7 @@ class DeliveryStore {
                         .param("excerpt", outcome.excerpt())
                         .param("bytes", outcome.bytes())
                         .param("replay", delivery.isReplay(outcome.claim()))
+                        .param("headers", headers)
                         .update()
                 == 1;
     }

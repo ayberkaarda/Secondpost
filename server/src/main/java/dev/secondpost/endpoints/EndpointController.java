@@ -67,6 +67,12 @@ class EndpointController {
         return new CreatedEndpoint(created.endpoint(), created.secret().text());
     }
 
+    /** Sends to a disabled endpoint again. */
+    @PostMapping("/{id}/enable")
+    Endpoint enable(@AuthenticationPrincipal Caller caller, @PathVariable String id) {
+        return endpoints.enable(caller.tenant(), id);
+    }
+
     /** The secrets that sign now, newest first, without the secrets themselves. */
     @GetMapping("/{id}/secrets")
     SecretList secrets(@AuthenticationPrincipal Caller caller, @PathVariable String id) {

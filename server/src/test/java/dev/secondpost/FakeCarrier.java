@@ -2,6 +2,7 @@ package dev.secondpost;
 
 import dev.secondpost.domain.Job;
 import dev.secondpost.domain.Outcome;
+import dev.secondpost.domain.Outcome.Failure;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -23,6 +24,7 @@ public class FakeCarrier {
     private final RabbitTemplate rabbit;
     private final JsonMapper json;
     private final Map<String, List<Job>> jobs = new ConcurrentHashMap<>();
+    private final List<String> order = new CopyOnWriteArrayList<>();
     private final Map<String, Function<Job, Outcome>> answers = new ConcurrentHashMap<>();
 
     FakeCarrier(RabbitTemplate rabbit, JsonMapper json) {
@@ -33,6 +35,7 @@ public class FakeCarrier {
     @RabbitListener(queues = Job.QUEUE)
     void receive(Message message) {
         Job job = json.readValue(message.getBody(), Job.class);
+        order.add(job.url());
         jobs.computeIfAbsent(job.url(), _ -> new CopyOnWriteArrayList<>()).add(job);
         Outcome outcome =
                 answers.getOrDefault(job.url(), one -> status(one, 200)).apply(job);
@@ -55,7 +58,18 @@ public class FakeCarrier {
     }
 
     public static Outcome status(Job job, int status) {
-        return new Outcome(job.delivery(), job.claim(), Instant.now(), 12, status, null, "answer " + status, 10);
+        return new Outcome(
+                job.delivery(), job.claim(), Instant.now(), 12, status, null, "answer " + status, 10, job.headers());
+    }
+
+    public static Outcome silence(Job job) {
+        return new Outcome(
+                job.delivery(), job.claim(), Instant.now(), 15_000, 0, Failure.TIMEOUT, "", 0, job.headers());
+    }
+
+    /** The addresses of all jobs as they came. */
+    public List<String> order() {
+        return order;
     }
 
     public List<Job> jobs(String url) {

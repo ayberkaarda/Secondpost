@@ -40,6 +40,7 @@ waiting=$(state "$(name "$broken")" RETRYING)
 expect "a broken endpoint gets it again later" '"state":"RETRYING"' "$waiting"
 delivery=$(printf '%s' "$waiting" | sed 's/.*"id":"\(dlv_[^"]*\)".*/\1/')
 expect "the log says what it answered" 'always answers 500' "$(call GET "/v1/deliveries/$delivery" '')"
+expect "the endpoint is known to fail" '"state":"FAILING"' "$(call GET "/v1/endpoints/$(name "$bad")" '')"
 arrived=$(call GET "/v1/deliveries?type=$id.good" '' | sed 's/.*"id":"\(dlv_[^"]*\)".*/\1/')
 expect "a delivery is replayed" '"state":"QUEUED"' "$(call POST "/v1/deliveries/$arrived/replay" '')"
 call PUT "/v1/event-types/$id.inside" '{"description":""}' > /dev/null

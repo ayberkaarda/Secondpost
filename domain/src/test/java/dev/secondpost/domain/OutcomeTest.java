@@ -3,12 +3,13 @@ package dev.secondpost.domain;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Instant;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class OutcomeTest {
 
     private static Outcome outcome(int status, Outcome.Failure failure) {
-        return new Outcome("dlv_1", 1, Instant.EPOCH, 5, status, failure, "", 0);
+        return new Outcome("dlv_1", 1, Instant.EPOCH, 5, status, failure, "", 0, Map.of());
     }
 
     @Test

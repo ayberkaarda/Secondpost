@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.boot.test.context.TestComponent;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
@@ -27,7 +28,11 @@ public class Api {
         this.json = json;
     }
 
-    public record Response(int status, JsonNode body) {
+    public record Response(int status, JsonNode body, HttpHeaders headers) {
+
+        public String header(String name) {
+            return headers.getFirst(name);
+        }
 
         public Response expect(int expected) {
             if (status != expected) {
@@ -95,8 +100,14 @@ public class Api {
                 throw new AssertionError(result.getUnresolvedException());
             }
             byte[] content = result.getResponse().getContentAsByteArray();
+            HttpHeaders headers = new HttpHeaders();
+            result.getResponse()
+                    .getHeaderNames()
+                    .forEach(name -> headers.add(name, result.getResponse().getHeader(name)));
             return new Response(
-                    result.getResponse().getStatus(), content.length == 0 ? json.nullNode() : json.readTree(content));
+                    result.getResponse().getStatus(),
+                    content.length == 0 ? json.nullNode() : json.readTree(content),
+                    headers);
         }
 
         public Response get(String path) {

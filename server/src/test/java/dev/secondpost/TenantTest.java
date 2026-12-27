@@ -19,8 +19,16 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 @IntegrationTest
 class TenantTest {
 
-    private static final List<String> TABLES =
-            List.of("api_key", "event_type", "endpoint", "subscription", "message", "delivery", "signing_secret");
+    private static final List<String> TABLES = List.of(
+            "api_key",
+            "event_type",
+            "endpoint",
+            "subscription",
+            "message",
+            "delivery",
+            "signing_secret",
+            "endpoint_health",
+            "notification");
 
     @Autowired
     Api api;
@@ -111,6 +119,15 @@ class TenantTest {
         Client other = api.tenant();
         other.endpoint("order.paid", "https://example.com");
         other.message("order.paid");
+        Infrastructure.admin().sql("""
+                        insert into notification (tenant_id, id, kind, endpoint_id, created_at)
+                        select tenant_id, 'ntf_' || substr(id, 4), 'ENDPOINT_DISABLED', id, now() from endpoint
+                        on conflict do nothing
+                        """).update();
+        Infrastructure.admin().sql("""
+                        insert into endpoint_health (tenant_id, endpoint_id) select tenant_id, id from endpoint
+                        on conflict do nothing
+                        """).update();
         long tenant = idOf(one);
         for (String table : TABLES) {
             String all = "select distinct tenant_id from " + table;

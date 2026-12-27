@@ -29,7 +29,7 @@ class ApiDocumentationTest {
     @Test
     void saysWhatIsAlwaysThereAndWhatAProblemLooksLike() {
         JsonNode schemas = document().at("/components/schemas");
-        assertThat(schemas.at("/Endpoint/required").values()).hasSize(5);
+        assertThat(schemas.at("/Endpoint/required").values()).hasSize(7);
         assertThat(document()
                         .at("/paths/~1v1~1messages/post/responses/default/content")
                         .toString())

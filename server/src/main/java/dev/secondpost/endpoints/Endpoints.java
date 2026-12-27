@@ -4,17 +4,23 @@ import dev.secondpost.domain.EndpointUrl;
 import dev.secondpost.domain.Ids;
 import dev.secondpost.domain.PublicAddress;
 import dev.secondpost.domain.SigningSecret;
+import dev.secondpost.endpoints.Endpoint.EndpointHealth;
+import dev.secondpost.endpoints.Endpoint.EndpointState;
+import dev.secondpost.health.HealthProperties;
 import dev.secondpost.tenants.Tenancy;
 import dev.secondpost.web.ApiException;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import org.jspecify.annotations.Nullable;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -26,10 +32,13 @@ class Endpoints {
     static final int MAX = 100;
 
     private static final String SELECT = """
-            select e.id, e.url, e.description, e.created_at,
+            select e.id, e.url, e.description, e.created_at, e.disabled_at,
+                   h.failing_since, h.open_since, h.probe_at, h.last_success_at, h.last_attempt_at, h.last_status,
+                   h.last_failure, h.last_excerpt,
                    array(select s.event_type from subscription s
                           where s.tenant_id = e.tenant_id and s.endpoint_id = e.id order by s.event_type) as event_types
-              from endpoint e where e.tenant_id = :tenant and e.deleted_at is null
+              from endpoint e left join endpoint_health h on h.tenant_id = e.tenant_id and h.endpoint_id = e.id
+             where e.tenant_id = :tenant and e.deleted_at is null
             """;
 
     private final Tenancy tenancy;
@@ -37,8 +46,16 @@ class Endpoints {
     private final Clock clock;
     private final EndpointProperties properties;
     private final Secrets secrets;
+    private final Duration disableAfter;
 
-    Endpoints(Tenancy tenancy, JdbcClient jdbc, Clock clock, EndpointProperties properties, Secrets secrets) {
+    Endpoints(
+            Tenancy tenancy,
+            JdbcClient jdbc,
+            Clock clock,
+            EndpointProperties properties,
+            Secrets secrets,
+            HealthProperties health) {
+        this.disableAfter = health.disableAfter();
         this.tenancy = tenancy;
         this.jdbc = jdbc;
         this.clock = clock;
@@ -74,6 +91,16 @@ class Endpoints {
     Endpoint replace(long tenant, String id, String url, String description, Set<String> types) {
         String address = checked(url);
         return tenancy.write(tenant, () -> {
+            // What is known is about the old address. Before the endpoint, because outcomes lock in this order.
+            jdbc.sql("""
+                            delete from endpoint_health h using endpoint e
+                             where h.tenant_id = :tenant and h.endpoint_id = :id
+                               and e.tenant_id = h.tenant_id and e.id = h.endpoint_id and e.url <> :url
+                            """)
+                    .param("tenant", tenant)
+                    .param("id", id)
+                    .param("url", address)
+                    .update();
             int changed = jdbc.sql("""
                             update endpoint set url = :url, description = :description
                              where tenant_id = :tenant and id = :id and deleted_at is null
@@ -91,6 +118,23 @@ class Endpoints {
                     .param("id", id)
                     .update();
             subscribe(tenant, id, types);
+            return find(tenant, id);
+        });
+    }
+
+    /** Sends to it again, as if it were new. Deliveries that failed stay failed until somebody replays them. */
+    Endpoint enable(long tenant, String id) {
+        return tenancy.write(tenant, () -> {
+            if (find(tenant, id).state() == EndpointState.DISABLED) {
+                jdbc.sql("delete from endpoint_health where tenant_id = :tenant and endpoint_id = :id")
+                        .param("tenant", tenant)
+                        .param("id", id)
+                        .update();
+                jdbc.sql("update endpoint set disabled_at = null where tenant_id = :tenant and id = :id")
+                        .param("tenant", tenant)
+                        .param("id", id)
+                        .update();
+            }
             return find(tenant, id);
         });
     }
@@ -172,7 +216,7 @@ class Endpoints {
     private List<Endpoint> all(long tenant) {
         return jdbc.sql(SELECT + " order by e.created_at, e.id")
                 .param("tenant", tenant)
-                .query((rs, _) -> endpoint(rs))
+                .query(this::endpoint)
                 .list();
     }
 
@@ -180,17 +224,44 @@ class Endpoints {
         Optional<Endpoint> found = jdbc.sql(SELECT + " and e.id = :id")
                 .param("tenant", tenant)
                 .param("id", id)
-                .query((rs, _) -> endpoint(rs))
+                .query(this::endpoint)
                 .optional();
         return found.orElseThrow(() -> ApiException.notFound("endpoint", id));
     }
 
-    private static Endpoint endpoint(ResultSet rs) throws SQLException {
+    private Endpoint endpoint(ResultSet rs, int row) throws SQLException {
+        Instant failingSince = instant(rs, "failing_since");
+        Instant disabledAt = instant(rs, "disabled_at");
+        Instant heldSince = instant(rs, "open_since");
+        boolean disabled = disabledAt != null;
+        EndpointState state = disabled
+                ? EndpointState.DISABLED
+                : heldSince != null
+                        ? EndpointState.UNREACHABLE
+                        : failingSince != null ? EndpointState.FAILING : EndpointState.HEALTHY;
+        EndpointHealth health = new EndpointHealth(
+                failingSince,
+                disabled || failingSince == null ? null : failingSince.plus(disableAfter),
+                disabledAt,
+                disabled ? null : heldSince,
+                disabled ? null : instant(rs, "probe_at"),
+                instant(rs, "last_success_at"),
+                instant(rs, "last_attempt_at"),
+                rs.getObject("last_status", Integer.class),
+                rs.getString("last_failure"),
+                rs.getString("last_excerpt"));
         return new Endpoint(
                 rs.getString("id"),
                 rs.getString("url"),
                 rs.getString("description"),
                 List.of((String[]) rs.getArray("event_types").getArray()),
-                rs.getObject("created_at", OffsetDateTime.class).toInstant());
+                rs.getObject("created_at", OffsetDateTime.class).toInstant(),
+                state,
+                health);
+    }
+
+    private static @Nullable Instant instant(ResultSet rs, String column) throws SQLException {
+        OffsetDateTime at = rs.getObject(column, OffsetDateTime.class);
+        return at == null ? null : at.toInstant();
     }
 }

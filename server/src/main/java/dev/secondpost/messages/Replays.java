@@ -49,15 +49,19 @@ class Replays {
                               from endpoint e
                              where d.tenant_id = :tenant and d.id = :id and d.state in ('DELIVERED', 'FAILED')
                                and e.tenant_id = d.tenant_id and e.id = d.endpoint_id and e.deleted_at is null
+                               and e.disabled_at is null
                             """).param("tenant", tenant).param("id", id).update();
             Delivery now = log.find(tenant, id);
             if (queued == 0) {
                 throw switch (now.state()) {
-                    case QUEUED, SENDING, RETRYING ->
+                    case QUEUED, HELD, SENDING, RETRYING ->
                         new ApiException(
                                 HttpStatus.CONFLICT, "still_open", "This delivery is not done. It is sent anyway.");
                     case DELIVERED, FAILED, CANCELLED ->
-                        new ApiException(HttpStatus.CONFLICT, "endpoint_deleted", "The endpoint was deleted.");
+                        isDisabled(tenant, now.endpointId())
+                                ? disabled()
+                                : new ApiException(
+                                        HttpStatus.CONFLICT, "endpoint_deleted", "The endpoint was deleted.");
                 };
             }
             return now;
@@ -68,6 +72,9 @@ class Replays {
     RangeReplay range(long tenant, String endpoint, Instant from, Instant to) {
         return tenancy.write(tenant, () -> {
             requireEndpoint(tenant, endpoint);
+            if (isDisabled(tenant, endpoint)) {
+                throw disabled();
+            }
             int replayed = jdbc.sql("""
                             update delivery
                                set state = 'QUEUED', next_attempt_at = now(), done_at = null,
@@ -101,6 +108,23 @@ class Replays {
                 .param("to", to.atOffset(ZoneOffset.UTC))
                 .query(Long.class)
                 .single();
+    }
+
+    private static ApiException disabled() {
+        return new ApiException(
+                HttpStatus.CONFLICT, "endpoint_disabled", "Nothing is sent to this endpoint. Enable it first.");
+    }
+
+    private boolean isDisabled(long tenant, String endpoint) {
+        return jdbc.sql("""
+                        select 1 from endpoint
+                         where tenant_id = :tenant and id = :id and disabled_at is not null and deleted_at is null
+                        """)
+                .param("tenant", tenant)
+                .param("id", endpoint)
+                .query(Integer.class)
+                .optional()
+                .isPresent();
     }
 
     private void requireEndpoint(long tenant, String id) {

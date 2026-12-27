@@ -24,7 +24,8 @@ class DeliveryLog {
     /**
      * A message on its way to one endpoint.
      *
-     * @param nextAttemptAt when it is tried next, or null if it is not waiting for that
+     * @param nextAttemptAt when it is tried next, or null if it is not waiting for that. If it is held, the time of the
+     *     next probe.
      * @param attempts how many requests were made
      * @param lastAttemptAt when the last one was sent, or null if there was none
      * @param lastStatus the HTTP status of its answer, or null if there was none
@@ -62,12 +63,17 @@ class DeliveryLog {
             @Nullable String before) {}
 
     private static final String SELECT = """
-            select d.id, d.message_id, m.event_type, d.endpoint_id, e.url, d.state, d.created_at, d.attempts,
-                   case when d.state <> 'SENDING' then d.next_attempt_at end as next_attempt_at,
+            select d.id, d.message_id, m.event_type, d.endpoint_id, e.url, d.created_at, d.attempts,
+                   case when held then 'HELD' else d.state end as state,
+                   case when held then h.probe_at when d.state <> 'SENDING' then d.next_attempt_at end
+                       as next_attempt_at,
                    a.sent_at, a.status, a.failure
               from delivery d
               join message m on m.tenant_id = d.tenant_id and m.id = d.message_id
               join endpoint e on e.tenant_id = d.tenant_id and e.id = d.endpoint_id
+              left join endpoint_health h on h.tenant_id = d.tenant_id and h.endpoint_id = d.endpoint_id
+             cross join lateral (
+                   select coalesce(d.state in ('QUEUED', 'RETRYING') and d.next_attempt_at < h.probe_at, false) as held)
               left join attempt a on a.tenant_id = d.tenant_id and a.delivery_id = d.id and a.number = d.attempts
              where d.tenant_id = :tenant
             """;
@@ -117,8 +123,12 @@ class DeliveryLog {
         StringBuilder conditions = new StringBuilder();
         Map<String, Object> values = new java.util.HashMap<>(Map.of("tenant", tenant, "limit", limit + 1));
         if (filter.state() != null) {
-            conditions.append(" and d.state = :state");
-            values.put("state", filter.state().name());
+            if (filter.state() == DeliveryState.HELD) {
+                conditions.append(" and held");
+            } else {
+                conditions.append(" and d.state = :state and not held");
+                values.put("state", filter.state().name());
+            }
         }
         if (filter.endpoint() != null) {
             conditions.append(" and d.endpoint_id = :endpoint");

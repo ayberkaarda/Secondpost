@@ -144,7 +144,8 @@ class Courier {
                 status,
                 failure,
                 answer.excerpt(),
-                answer.bytes());
+                answer.bytes(),
+                job.headers());
     }
 
     private record Answer(String excerpt, long bytes) {}

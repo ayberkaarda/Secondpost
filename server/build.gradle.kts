@@ -10,6 +10,8 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-actuator")
     implementation("org.springframework.boot:spring-boot-starter-security")
     implementation("org.springframework.boot:spring-boot-starter-rabbitmq")
+    implementation("org.springframework.boot:spring-boot-starter-data-redis")
+    implementation(libs.resilience4j.circuitbreaker)
     implementation("org.flywaydb:flyway-core")
     implementation(libs.springdoc)
     runtimeOnly("io.micrometer:micrometer-registry-prometheus")
