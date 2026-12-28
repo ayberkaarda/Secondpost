@@ -10,15 +10,15 @@ The time is that of the healthy endpoint: from accepting the event until its ans
 
 | Run | p50 | p95 | p99 | Longest | Deliveries |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| All endpoints healthy | 16 ms | 80 ms | 212 ms | 319 ms | 8,000 |
-| One hangs, one answers 500 | 15 ms | 38 ms | 91 ms | 190 ms | 8,000 |
-| The same without limits and breaks | 7,586 ms | 15,102 ms | 15,132 ms | 20,163 ms | 8,000 |
+| All endpoints healthy | 12 ms | 22 ms | 62 ms | 143 ms | 8,001 |
+| One hangs, one answers 500 | 15 ms | 25 ms | 42 ms | 109 ms | 8,001 |
+| The same without limits and breaks | 10,054 ms | 15,105 ms | 15,120 ms | 20,076 ms | 8,001 |
 
 ![p99 for each second of the three runs, on a logarithmic scale](images/isolation.svg)
 
-**With the protection, the bad endpoints do not slow down the healthy one.** That the second run is faster than the first is noise and not an effect: the peaks of both are single seconds, on a computer that was doing other work as well. Without the protection the hanging endpoint takes every place in the carrier after ten seconds, and everybody waits for its timeouts.
+**With the protection, the bad endpoints cost the healthy one about 3 ms.** That is the difference of the p50. That the p99 of the second run is lower than that of the first is noise and not an effect: the peaks of both are single seconds. Without the protection the hanging endpoint takes every place in the carrier after ten seconds, and everybody waits for its timeouts.
 
-**These numbers need a computer that has time.** At 200 events per second an endpoint with 20 places must be done with each request in 100 ms, everything included. While another program used three of the processor's cores, that did not always work: in one repetition the p99 was 2.4 seconds with all endpoints healthy, 2.7 seconds with two in trouble, and 16 seconds without the protection. The table is older than the last change below, which writes the health of endpoints apart from the results.
+**These numbers need a computer that has time.** Nothing else of weight ran beside them. At 200 events per second an endpoint with 20 places must be done with each request in 100 ms, everything included. While another program used three of the processor's cores, that did not always work: in an earlier run the p99 was 2.4 seconds with all endpoints healthy, 2.7 seconds with two in trouble, and 16 seconds without the protection.
 
 The numbers of each second are in [isolation.csv](../load/isolation.csv).
 
