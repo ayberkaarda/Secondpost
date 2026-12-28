@@ -206,9 +206,9 @@ Grafana on http://localhost:3001 has a dashboard named Secondpost: how late the 
 
 | | p50 | p95 | p99 |
 |---|---:|---:|---:|
-| All endpoints healthy | 16 ms | 80 ms | 212 ms |
-| Two in trouble | 15 ms | 38 ms | 91 ms |
-| Two in trouble, without limits and breaks | 7,586 ms | 15,102 ms | 15,132 ms |
+| All endpoints healthy | 12 ms | 22 ms | 62 ms |
+| Two in trouble | 15 ms | 25 ms | 42 ms |
+| Two in trouble, without limits and breaks | 10,054 ms | 15,105 ms | 15,120 ms |
 
 <img src="docs/images/isolation.svg" alt="p99 for each second of the three runs, on a logarithmic scale" width="760">
 

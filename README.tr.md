@@ -206,9 +206,9 @@ Saniyede 200 olay, 40 saniye boyunca bir kiracının üç uç noktasına gidiyor
 
 | | p50 | p95 | p99 |
 |---|---:|---:|---:|
-| Bütün uç noktalar sağlıklı | 16 ms | 80 ms | 212 ms |
-| İkisi sorunlu | 15 ms | 38 ms | 91 ms |
-| İkisi sorunlu, sınırlar ve molalar kapalı | 7.586 ms | 15.102 ms | 15.132 ms |
+| Bütün uç noktalar sağlıklı | 12 ms | 22 ms | 62 ms |
+| İkisi sorunlu | 15 ms | 25 ms | 42 ms |
+| İkisi sorunlu, sınırlar ve molalar kapalı | 10.054 ms | 15.105 ms | 15.120 ms |
 
 <img src="docs/images/isolation.svg" alt="Üç koşunun her saniyesi için p99, logaritmik ölçekte" width="760">
 
